@@ -53,6 +53,10 @@ still move by hand.
 | `quality` | `./gradlew spotlessCheck` | formatting drifts (a one-line fix, so it fails first) |
 | `quality` | `./gradlew build jacocoTestReport jacocoTestCoverageVerification` | any test fails, or coverage drops below the thresholds in `build.gradle.kts` |
 | `quality` | `./scripts/tests/pgbackrest-test.sh` | an archive wrapper, restore guard, metrics failure path or installed script layout no longer behaves as documented |
+| `quality` | `./scripts/tests/preflight-scope-test.sh` | the local classifier, this workflow, or a load/drill gate loses a trigger the other side relies on |
+| `quality` | `./scripts/load/tests/load-harness-test.sh` (when the classifier flags either harness tree) | the load runner's thresholds, configuration validation, exit codes or output contract no longer behave as documented |
+| `quality` | `./scripts/load/tests/release-under-load-test.sh` (when the classifier flags either load tree) | the cutover wrapper's ordering, p95 units, window coverage, URL path, duration arithmetic, pinned commands, cleanup or refusal behaviour no longer matches its contract |
+| `quality` | `./scripts/drills/verify.sh` (when the classifier flags either harness tree) | a drill stops parsing, a guard runs after an external command, or a dry run invokes a host command |
 | `migrations` | `scripts/check-migrations.sh` | a migration renames or drops something the running version still reads, edits a migration `master` already applied, or a file name breaks the `V<timestamp>__<name>.sql` shape |
 | `migrations` | `scripts/tests/check-migrations-test.sh` | the static gate stops catching a shape it claims to: the regression test and the gate disagree |
 | `migrations` | `scripts/migration-coexistence-drill.sh` (when the classifier flags a schema or gate change) | the previous release and the new build cannot both serve one database after the new migrations run |
@@ -92,6 +96,18 @@ and also when it edits either gate script, the gate's regression test,
 than the schema. That scope
 lives in two places, the classifier and `scripts/preflight.sh`, and both have
 to change together.
+
+The load harness, the cutover-under-load wrapper and the fault drills follow
+the same rule. Their self-tests run when the range touches `scripts/load`,
+`deploy/load`, `scripts/drills` or `deploy/drills`; a push to `master` runs
+them because the classifier answers `load_drills=true` for every push. None
+needs k6, a live stack or Docker — they drive the runner, the release wrapper
+and the guards through stubs — so the gate stays deterministic.
+`scripts/tests/preflight-scope-test.sh` guards the wiring itself: it checks
+the local classifier and this workflow, then runs the real
+`scripts/preflight.sh` against throwaway repositories with one changed tree at
+time, so a deleted trigger or gate is red there rather than only in the next
+drill.
 
 The drill needs Docker and a warm Gradle cache: about twenty seconds warm, a
 couple of minutes when the previous release has to be built from scratch. It is
@@ -363,6 +379,9 @@ and the deployment-facts privacy scan always (the scan prints class and
 `file:line` only, never the matched value), the full suite when code changed,
 a cold resolve when the resolution wiring changed, the image when a build input
 changed, the migration gates when the schema or one of those gates changed,
+the load-harness, cutover-under-load and fault-drill self-tests when any
+harness tree changed, the scope test that guards this wiring when the gate
+files changed,
 the pgBackRest shell tests and pinned promtool rule checks when backup code or
 alert rules changed, and — with `--master` — a refusal to carry AI-only paths
 into a branch bound for master. The scan is paired with its behavior test; both
@@ -499,6 +518,8 @@ PostgreSQL and Redis containers, and parallel forks would multiply them.
 | filesystem scan | the target path is in `build/trivy-fs.json`; upgrade the dependency or drop the manifest |
 | provenance | the build ran without `--provenance=mode=max`, or the attestation names a digest missing from the layout |
 | image scan | `build/trivy-image.json` names the package and the fixed version. For an OS package shipped by the base image, refresh the installed runtime packages in the Dockerfile instead of suppressing the finding; for an application dependency, bump that dependency |
+| preflight scope | the test names the missing trigger; the local classifier and the workflow scope have to change together |
+| load harness / fault drills | the self-test names the failing case; both are deterministic and need no stack, so rerun them directly |
 
 `apt-get update` only refreshes package metadata, so it cannot clear a
 vulnerability already installed in the base image. When the image scan names a
