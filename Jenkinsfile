@@ -38,6 +38,13 @@ pipeline {
         string(name: 'OBSERVE_SECONDS',
                defaultValue: '300',
                description: 'How long traffic is watched on the new colour before the release is called')
+        // The deploy job is written for an agent on the deployment host, where
+        // loopback reaches the host processes. When the controller runs in a
+        // bridge container, the caller supplies the host address instead; the
+        // deployment fact stays in the triggering parameters, not in this file.
+        string(name: 'DATA_PLANE_HOST',
+               defaultValue: '127.0.0.1',
+               description: 'Address the Jenkins agent uses to reach the host PostgreSQL and Redis')
     }
 
     environment {
@@ -86,13 +93,14 @@ pipeline {
                     // through a switch.
                     sh '''
                         set -eu
+                        host="${DATA_PLANE_HOST:-127.0.0.1}"
                         for port in 5432 6379; do
-                            if ! python3 -c "import socket, sys; s = socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('127.0.0.1', $port)))"; then
-                                echo "127.0.0.1:$port is not accepting connections on the deployment host" >&2
+                            if ! python3 -c "import socket, sys; s = socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('$host', $port)))"; then
+                                echo "$host:$port is not accepting connections on the deployment host" >&2
                                 exit 1
                             fi
                         done
-                        echo "the host's PostgreSQL and Redis answer on 5432 and 6379"
+                        echo "the host's PostgreSQL and Redis answer on $host:5432 and $host:6379"
                     '''
                 }
             }

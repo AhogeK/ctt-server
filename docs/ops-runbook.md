@@ -169,6 +169,13 @@ and says the package has to be publicly pullable — `cosign` reads the
 signature from the transparency log and the attestation from the registry, so
 the check itself works either way, but `docker pull` does not.
 
+When the Jenkins controller runs as a bridge container instead of on the
+deployment host, loopback inside the job is not the host loopback. Pass
+`DATA_PLANE_HOST=<host-reachable address>` when starting the build so the
+pre-flight port probe reaches the host's PostgreSQL and Redis. The default
+`127.0.0.1` remains correct for an agent that runs on the host; the address is a
+deployment fact supplied by the trigger, not stored in the repository.
+
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.
 echo "$GHCR_TOKEN" | docker login ghcr.io --username AhogeK --password-stdin
