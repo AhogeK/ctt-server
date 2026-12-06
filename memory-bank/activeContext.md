@@ -1,6 +1,6 @@
 # Active Context
 - [2026-12-06] - P3.8 生产前置收口；首发仍待明确授权
-    - 变更：接入机 root SSH 可用；DNS/vhost 归 P7.1；生产 OAuth App 的 Client ID 写入部署机 `prod.env`、Secret 经 `sops set` 入密文；Resend `ctt-mail.ahogek.com` 验证完成并填 `MAIL_FROM_ADDRESS`；既有 Jenkins 的 `ctt-sops-age-identity` 已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 在密文。首发触发时发现 Jenkinsfile 引用不存在的 `MissingCredentialsException`，改为 `catch (Exception)` + 仅按凭据 ID 判定缺凭据并重新抛出其他异常，`appVersion` 升 0.121.2。
+    - 变更：接入机 root SSH 可用；DNS/vhost 归 P7.1；生产 OAuth App 的 Client ID 写入部署机 `prod.env`、Secret 经 `sops set` 入密文；Resend `ctt-mail.ahogek.com` 验证完成并填 `MAIL_FROM_ADDRESS`；既有 Jenkins 的 `ctt-sops-age-identity` 已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 在密文。首发触发连续暴露两个真实缺陷：Jenkinsfile 引用不存在的 `MissingCredentialsException`（改为 `catch (Exception)` + 按凭据 ID 窄判定）；Jenkins 容器是 bridge 网络且不在 docker.sock 组（加组 `999` 并重启、把数据面探针地址参数化为 `DATA_PLANE_HOST`，默认 127.0.0.1，部署事实由触发参数提供）；`python3`/`sops`/`cosign` 用仓库脚本装进既有容器。`appVersion` 升 0.121.3。
     - 验证：Resend API `domain=verified` 且三条记录全 verified；权威 DNS 与公共解析器一致；SOPS 目标键哈希复核通过。坑：截图把 `rsend` 误读成 `resend`、`rmta` 误加一点，最终以 API 精确值为准；Publish 产出的 `master` digest `a61737…` 本地 `verify-image.sh` 通过（身份 `publish.yml@refs/heads/master`）。
     - 判断与边界：DNS/TLS 不是 P3.8 前置，`blackbox-public` 探针实测为 1；生产写真实库与真实数据，仍等明确授权。`prod.env` 在部署机（gitignore）；仓库侧仅密文、计划、规则与记忆。规则：`AGENTS.md` R8 增外部 DNS 验证值以 API 为准，R6 增「流程描述不是授权」。
     - 重访：授权后按 `up.sh` → `release.sh --next --first-release --image <digest>` → 观察窗 → `--rollback`；P7.1 上线 `ctt.ahogek.com` 后再纳入公网链路验收。
