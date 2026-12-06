@@ -27,7 +27,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P2 已交付；P3.1–P3.7 已交付（P2.3 同时承运流水线失败通知，P3.4 为蓝绿切换与回滚，P3.5 为迁移兼容与共存演练，P3.6 为 staging 预演栈，P3.7 为质量门接线）；P3.8 实现完成、生产首次发布等四项宿主侧事实（见该行）；P3.9–P3.10 未开工；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | v0.121.1 生产端口避开宿主既有服务（blue 8090 / green 8093）、v0.121.0 生产两色与 digest 发布（`deploy/prod/` + `release.sh --image/--first-release`）、v0.120.4 依赖核对、v0.120.1 staging 跑通「发布 → 回滚 → 恢复」、v0.119.1 等待器按参数解析提交、v0.119.0 破坏性迁移被静态门与共存演练同时拦下 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P2 已交付；P3.1–P3.7 已交付（P2.3 同时承运流水线失败通知，P3.4 为蓝绿切换与回滚，P3.5 为迁移兼容与共存演练，P3.6 为 staging 预演栈，P3.7 为质量门接线）；P3.8 机制与宿主侧前置已交付、生产首发与回滚待明确授权（见该行）；P3.9–P3.10 未开工；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-06 生产前置收口：OAuth 凭据、Resend 验证发件域、Jenkins age 凭据与生产密文已就绪；develop PR #63 与 master PR #64 均 CI 全绿并合并，分支已清理；生产执行仍未做 |
 
 ## 🗺️ 计划总览
 
@@ -75,14 +75,14 @@ left side
 *** 账号注销（硬删除 + 级联清理，v0.77.0）
 *** 两步验证 TOTP + 恢复码（v0.89.0 → v0.89.1）
 *** 通行密钥（v0.91.0：独立登录 + 作为第二步）
-** 运维与可观测性 🚧 P0–P3.7 已交付，P3.8 实现完成、等宿主侧四项事实，P3.9–P3.10 未开工
+** 运维与可观测性 🚧 P0–P3.7 已交付，P3.8 前置已收口且代码/密文已合入 develop 与 master，生产执行待明确授权，P3.9–P3.10 未开工
 *** 基础设施与收口 ✅（P0.0–P0.17：本地全栈、隧道、端口、SSH 与日志、prod 脱敏、密钥通道、审计最小化与保留）
 *** 指标、追踪与日志维度 ✅（P1.1–P1.5）
 *** 告警、面板与值班 ✅（P2.1–P2.3）
 *** CI 与签名发布 ✅（P3.1 九道门、P3.2 keyless 签 digest）
 *** 蓝绿切换与回滚 ✅（P3.4：上游文件 + reload + 观察窗 + 一键回滚）
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
-*** 发布链余项 🚧（P3.8 实现已交付、生产执行等域名/接入机/oauth App/age 凭据 / P3.9 审计实测 / P3.10 依赖自动升级）
+*** 发布链余项 🚧（P3.8 机制与前置已交付：OAuth、Resend、Jenkins 凭据、生产密文；develop #63 / master #64 已合并；生产首发与回滚待用户明确授权 / P3.9 审计实测 / P3.10 依赖自动升级）
 *** 备份、恢复演练与密钥轮换 ⬜（P4.1–P4.5）
 *** 压测与故障演练 ⬜（P5.1–P5.3）
 *** Runbook 与对外接入 ⬜（P6–P7）
@@ -2639,6 +2639,7 @@ sequenceDiagram
 | 踩坑 | `deploy/prod/*.sh` wrapper 会 `export CTT_STACK_FILE`，用环境变量覆盖它测试无效——测库脚本要用 `CTT_STACK_FILE=… ./deploy/lib/release.sh`；`--force-recreate` 只在真有镜像替换时才有意义，`--image` 与 `--no-build` 必须同路 |
 | 判断 | 生产 overlay 不复用 staging 的，因为差异（宿主数据面、payload 目录、探针 job、部署事实文件）比共性多；但**脚本**必须复用，`deploy/prod/` 里只有 wrapper 与 stack 文件 |
 | 边界 | 不证明窗口之后的时间、也不回滚到比上一色更旧的版本（那要按 digest 重新发布）；`deploy/prod/prod.env` 与 `active.caddy` 是运行时状态，已 gitignore |
+| 前置收口与交付（2026-12-06） | 生产 GitHub OAuth App 建立后 Client ID 写入部署机 `prod.env`、Client Secret 经 `sops set` 写入生产载荷并哈希复核；Resend 子域 `ctt-mail.ahogek.com` 三条记录全部 Verified（以 API 精确值为准，权威 DNS 与公共解析器一致），`MAIL_FROM_ADDRESS=noreply@ctt-mail.ahogek.com` 写入 `prod.env`；既有 Jenkins 的 `ctt-sops-age-identity` 凭据已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 已在密文。仓库侧两个原子提交：生产密文载荷（非 AI）与计划/规则/记忆（AI），develop PR #63 CI 全绿后合并、合并后 push run 全绿；同步 master 仅带密文载荷，PR #64 CI 全绿后合并、合并后 push run 全绿；本地与远端功能分支均已删除，工作区回到 `develop` 且 clean。**生产发布与回滚未执行**，仍需用户对真实生产库写入的明确授权 |
 | 待办 | 生产首次发布与回滚**未执行**。2026-12-06 收口：生产 OAuth App 已建（Client ID → 部署机 `prod.env`，Secret → `secrets.prod.enc.yaml`）；Resend `ctt-mail.ahogek.com` 已 Verified，`MAIL_FROM_ADDRESS` 已填；现有 Jenkins 的 `ctt-sops-age-identity` 凭据已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 已在密文；原「DNS/vhost/ssh 公钥」三项中 ssh 已可用，DNS/vhost 归 P7.1、不是本行前置。剩余前置只有用户对真实生产库写入的明确授权；授权后按 `up.sh` → `release.sh --next --first-release --image <digest>` → 观察窗 → `--rollback` 执行 |
 
 ### 等待器按参数解析提交（发布链，2026-11-17，v0.119.1）
