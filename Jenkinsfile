@@ -144,7 +144,11 @@ pipeline {
                                     --username "$GHCR_USERNAME" --password-stdin
                             '''
                         }
-                    } catch (MissingCredentialsException missing) {
+                    } catch (Exception e) {
+                        def message = e.message ?: ''
+                        if (!message.contains('ctt-ghcr-registry')) {
+                            throw e
+                        }
                         echo 'No ctt-ghcr-registry credential: the package must be publicly pullable.'
                     }
                 }
