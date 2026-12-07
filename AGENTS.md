@@ -508,6 +508,22 @@
 
 **迁移必须让正在服务的版本活下来（强制）**：蓝绿发布下新旧两色共享一个库，迁移在旧色仍在接流量时执行，因此「删列 / 改名 / 收紧类型 / `SET NOT NULL` / 删约束」都属**下一版**才能做的事（expand 现在、contract 下一版）。机制由两道门兜底：`scripts/check-migrations.sh`（命名、已发布迁移逐字节不可变、破坏性语句需 `-- contract:` 注记说明何时安全）与 `scripts/migration-coexistence-drill.sh`（旧版 jar 与新版 jar 同库，迁移后两版都要能服务）。规矩：① 这两个脚本的**判定口径**以 `docs/ops-runbook.md` 的 `## Schema changes during a blue-green cutover` 为准，改脚本必须同批改该节与 `docs/ci.md`；② 属于锁/耗时但**不影响旧版兼容**的语句（如 `CREATE INDEX`）不进静态门，只写进 runbook——把安全的语句也拦下，只会训练人闭眼写注记；③ 范围触及 `db/migration`、任一门脚本或它们的接线（本规则、`scripts/preflight.sh`、`.github/workflows/ci.yml`）时，`scripts/preflight.sh` 会依次跑这两步，绿了才提交；单独跑时顺序相同：先 `./scripts/check-migrations.sh`，再 `./scripts/migration-coexistence-drill.sh`（2026-11-17 P3.5）。
 
+
+### R27: 生产入口的身份与网络判据（强制）
+
+**核心原则：生产动作必须命中仓库或 runbook 命名的正式入口，不能从构建历史里挑一个名字相似的遗留 job。** “用现有 Jenkins”只指 Jenkins 服务，不授权复用 `*-test` 或废弃 job；触发前必须回读 job 名、SCM ref 和参数默认值，确认与 `Jenkinsfile`/`docs/ops-runbook.md` 一致，否则在**同一 Jenkins 服务**上新建正式 job，不新起 Jenkins 服务。
+
+2026-12-07 事故：P3.8 首发误用废弃的 `ctt-server-test`（#55），且 Jenkins controller 在 bridge 容器中，`127.0.0.1:9090`、`127.0.0.1:18080` 等都不是宿主地址；验签与容器启动成功，但观察窗失败并回切。规矩：① 正式 job 名与 SCM ref 必须由仓库/runbook 声明，不能猜；② 容器内执行时数据面、Prometheus、edge admin、edge public、management/app 五个地址必须显式参数化并在日志打印；③ 观察窗失败就是失败，不能用“机制已证明”绕过；④ 用完的浏览器 tab 必须关闭并复查。
+
+### R28: 重大决策必须独立复核（强制）
+
+**核心原则：执行者不能单独拍板重大决策。** 触发条件：生产发布/回滚、部署入口与凭证、网络暴露或来源限制、CI/CD 身份与门禁、数据迁移/删除、不可逆外部副作用。流程：执行前由独立只读 reviewer（非执行者）给出 `APPROVE` 或 `CHANGES REQUIRED`，并列出它检查过的失败模式；结论与修正写进计划/记忆后才实施。用户明确授权只决定“做不做”，不替代技术复核；紧急只读止血不受此限，任何写操作仍须先复核。
+
+### R29: 验收与合并用隔离 worktree 并发（强制）
+
+**核心原则：验收、审查、合并这类可独立的工作交给子 agent 在物理隔离目录中做，主 agent 不占着工作树空等。** 统一放在仓库根的 `.worktrees/<task>/`（已 gitignore），每个任务从目标分支派生独立分支与目录；全局依赖缓存（Gradle/Maven/pnpm content-addressable store）共享，编译输出留在各自 worktree，避免索引互锁与环境互相污染。主 agent 保留 merge/推送写权，子 agent 只回证据与结论；验收通过后再由主 agent 或获授权的子 agent 执行合并。develop 的 PR 合并不等 CI：CI 只守 master 与 workflow_dispatch，避免每次开发合并都多花数分钟。
+
+
 ## 执行流程
 
 会话开始 → 读memory-bank → 创建todo（如需）→ 处理请求 → 清理临时文件 → 更新记忆 → 检查行数修剪 → 代码修改+编辑验证 → 提交前审查+Git授权+版本号
