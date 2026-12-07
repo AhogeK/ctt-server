@@ -1,6 +1,6 @@
 # Active Context
 - [2026-12-07] - CI 监听事故：裸 `gh run watch` 卡死 20 分钟
-    - 事实与变更：PR #70 的 run `47735481790` 在 `02:32:23Z` 已 `completed/success`、5/5 全绿，但裸 `gh run watch` 卡到 1200s deadline；用户指出后直接读 API 结论并合并 `acab3b8`，合并前后 develop 最新 push run 仍是 `47649906212`，证明新「develop 无 push CI」生效。新增 `.github/scripts/wait-for-pr.sh`（`gh pr checks --watch --fail-fast` + deadline + API 终态），在 PR #70 实测 `VERDICT: green`；`docs/ci.md` 与 `AGENTS.md` 记录「裸 watcher 不是判据、超时先读 API」边界。
+    - 事实与变更：PR #70 的 run `47735481790` 在 `02:32:23Z` 已 `completed/success`、5/5 全绿，但裸 `gh run watch` 卡到 1200s deadline；用户指出后直接读 API 结论并合并 `acab3b8`，合并前后 develop 最新 push run 仍是 `47649906212`，证明新「develop 无 push CI」生效。`.github/scripts/wait-for-pr.sh` 从 10 秒轮询改为 `gh event listen` 一次订阅 check-suite 完成事件：开头与每个事件后各读一次 checks，硬截止后回读 API，避免高频调用 gh API；在 PR #70 实测 `VERDICT: green`。`docs/ci.md` 与 `AGENTS.md` 记录「裸 watcher 不是判据、禁止 10 秒级轮询」边界。
 - [2026-12-07] - CI/Jenkins 流程与 Agent 边界优化（计划：`.plans/ci-and-agent-boundary-optimization.md`）
     - 变更：`ci.yml` push 仅 master、PR CI 保留；Jenkins 新增 `RELEASE_REF`（默认 master、热修可 develop）；边界断言先红后绿并接入 preflight；官方 Gradle URL 自测 `http=200`，无换源，完整 `PREFLIGHT: green`。
     - 边界：master 必须当前回合明确授权；临时换源必须即时报告且不进提交；浏览器标签用完关闭并复查；develop 合并后不再等 push run。
