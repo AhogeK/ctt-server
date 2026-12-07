@@ -521,15 +521,17 @@ failure that happens while the notification job itself is broken is silent, whic
 is why the job is small and has no dependencies beyond `gh` and `curl`.
 
 For a verdict on a pull request from a shell, use
-`.github/scripts/wait-for-pr.sh <pr> [deadline-seconds]`. It watches the PR's
-checks with a hard deadline, then reads the final states from the API before
-printing `VERDICT: green` or `VERDICT: RED`. A bare `gh run watch <run-id>` is
-not a verdict: on 2026-12-07 run `47735481790` was `completed/success` with all
-five checks green at 02:32:23Z while the watcher stayed blocked for 20 minutes.
-Piping `gh run watch --exit-status` into `tail` is worse — the exit status
-belongs to `tail`, and the lines are the last steps rather than the conclusion.
-For a merge on `master`, `.github/scripts/wait-for-head.sh <branch>` still waits
-for every run the merge created, including `Publish` and the notification runs.
+`.github/scripts/wait-for-pr.sh <pr> [deadline-seconds]`. It subscribes once to
+the PR's check-suite completion events, reads the current checks at the start
+and after each event, and stops on a hard deadline. A normal PR costs one
+subscription plus one check read per check suite, not a request every 10
+seconds. A bare `gh run watch <run-id>` is not a verdict: on 2026-12-07 run
+`47735481790` was `completed/success` with all five checks green at 02:32:23Z
+while the watcher stayed blocked for 20 minutes. Piping `gh run watch
+--exit-status` into `tail` is worse — the exit status belongs to `tail`, and the
+lines are the last steps rather than the conclusion. For a merge on `master`,
+`.github/scripts/wait-for-head.sh <branch>` still waits for every run the merge
+created, including `Publish` and the notification runs.
 
 ## Related
 

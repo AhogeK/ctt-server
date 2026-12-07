@@ -1,48 +1,76 @@
 #!/usr/bin/env bash
-# Wait for every check on one pull request with a hard deadline.
+# Wait for every check on one pull request without interval polling.
 #
-# `gh run watch <run-id>` can keep waiting after GitHub already reports the run
-# completed; on 2026-12-07 a green PR was left waiting 20 minutes by that bare
-# watcher. Watch the pull request checks instead, bound the wait, and verify the
-# terminal states from the API before printing a verdict.
+# `gh run watch <run-id>` can stay blocked after GitHub reports the run green;
+# on 2026-12-07 that cost 20 minutes. This waiter subscribes once to the PR's
+# check-suite completion events and reads the current checks once at the start
+# and after each event, so a normal PR costs one subscription plus one check
+# read per check suite, not a request every 10 seconds.
 #
 # Usage: wait-for-pr.sh <pr-number> [deadline-seconds]
 set -euo pipefail
 
 pr=${1:?usage: wait-for-pr.sh <pr-number> [deadline-seconds]}
 deadline=${2:-900}
+start=$(date +%s)
 
-if command -v timeout >/dev/null 2>&1; then
-  timer=timeout
-elif command -v gtimeout >/dev/null 2>&1; then
-  timer=gtimeout
-else
-  echo "wait-for-pr: neither timeout nor gtimeout is available" >&2
-  exit 2
-fi
+pr_url=$(gh pr view "$pr" --json url --jq '.url')
 
-set +e
-"$timer" "$deadline" gh pr checks "$pr" --watch --fail-fast --interval 10 >/dev/null
-watched=$?
-set -e
+print_states() {
+  jq -r '[.[].state] | join(",")' <<<"$1"
+}
 
-if [ "$watched" -eq 124 ]; then
-  echo "VERDICT: RED (PR $pr watch deadline ${deadline}s; read the API conclusion before treating CI as slow)"
-  exit 3
-fi
-if [ "$watched" -ne 0 ]; then
-  echo "VERDICT: RED (PR $pr checks failed or watch errored, exit $watched)"
-  exit 1
-fi
+count_bad() {
+  jq '[.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED"
+      or .state == "TIMED_OUT" or .state == "ACTION_REQUIRED")] | length' <<<"$1"
+}
 
-states=$(gh pr checks "$pr" --json state --jq '[.[].state] | join(",")')
-bad=$(gh pr checks "$pr" --json state --jq '[.[] | select(.state != "SUCCESS" and .state != "SKIPPED")] | length')
-if [ "$bad" -eq 0 ]; then
-  echo "PR $pr checks: $states"
-  echo "VERDICT: green"
-  exit 0
-fi
+count_pending() {
+  jq '[.[] | select(.state != "SUCCESS" and .state != "SKIPPED")] | length' <<<"$1"
+}
 
-echo "PR $pr checks: $states"
-echo "VERDICT: RED ($bad non-success check(s))"
-exit 1
+remaining() {
+  local left=$((deadline - ($(date +%s) - start)))
+  if [ "$left" -lt 1 ]; then left=1; fi
+  printf '%s' "$left"
+}
+
+checks=$(gh pr checks "$pr" --json state)
+states=$(print_states "$checks")
+bad=$(count_bad "$checks")
+pending=$(count_pending "$checks")
+
+while :; do
+  printf 'PR %s checks: %s\n' "$pr" "$states"
+  if [ "$bad" -gt 0 ]; then
+    echo "VERDICT: RED ($bad failed check(s))"
+    exit 1
+  fi
+  if [ "$pending" -eq 0 ]; then
+    echo "VERDICT: green"
+    exit 0
+  fi
+
+  if ! gh event listen \
+        --resource "$pr_url" \
+        --event com.github.pull_request.check_suite.status.changed.v1 \
+        --count 1 \
+        --timeout "$(remaining)" >/dev/null 2>&1; then
+    checks=$(gh pr checks "$pr" --json state)
+    states=$(print_states "$checks")
+    bad=$(count_bad "$checks")
+    pending=$(count_pending "$checks")
+    printf 'PR %s checks after event timeout: %s\n' "$pr" "$states"
+    if [ "$bad" -eq 0 ] && [ "$pending" -eq 0 ]; then
+      echo "VERDICT: green"
+      exit 0
+    fi
+    echo "VERDICT: RED (event deadline ${deadline}s; read the API before treating CI as slow)"
+    exit 3
+  fi
+
+  checks=$(gh pr checks "$pr" --json state)
+  states=$(print_states "$checks")
+  bad=$(count_bad "$checks")
+  pending=$(count_pending "$checks")
+done
