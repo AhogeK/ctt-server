@@ -44,6 +44,7 @@
 - 语言/框架版本、架构、数据模型不得擅自改；重大决策（发布/回滚、部署入口与凭证、网络暴露、CI/CD 身份、数据迁移/删除、不可逆副作用）必须先由独立只读 reviewer 给出 APPROVE 或 CHANGES REQUIRED。
 - **计划账本（R10 核心）**：多步骤任务先建 todo；每项只含当前步可完成的内容，依赖后续活动的部分拆到后续任务。计划按行自上而下执行，验收只能依赖上方已完成行；需要域名、证书、生产数据、外部账号等下游产物时，把验收放到真正具备条件的阶段行。完成项必须写交付物、验证证据、边界/未执行项与重访触发，状态列禁止「已达成但未达成」混合叙述；禁止二级「遗留/待办总表」，过程记录就地写在行里。
 - **后台子 agent 的真实边界（已实测）**：当前 harness 下只要还有 background job，主 turn 就保持运行态，终端显示 `Waiting for background jobs`；`task` pinned 与 eval `agent()` 未等待句柄都不能同时做到“后台运行 + 主进程非运行态”。但**中途主动提醒可行**：`bash` 的 `notify` 是助手侧 follow-up，`out://` 是会话内阶段总结，二者不等于用户侧通知。用户侧通知用 `cmux notify`（`cmux notify --help`：title/subtitle/body、`--desktop` 默认 true、Notifications panel/sidebar badge/pane ring）；已实测退出 0、返回通知 id，且用户确认收到。osascript 桌面通知也已实测收到，但它是通用 macOS 通知，不是 cmux 内通知。通知是执行动作，不释放 Turn 生命周期。要真正结束就不要留后台任务；禁止宣称已结束而实际仍在等待。
+- **子 agent 交互边界**：AI 不应靠自行发现通信能力。eval `agent()` 句柄提供 `.send()`；`agent://<id>` 可给活着的子 agent 发消息，`agent://<id>?progress` 是进度提示并让其继续等待，`agent://all` 仅广播。已观察到 `P38ReleaseOwner` 写入 `agent://Main` 请求决策、主 agent 写回后继续工作，所以遇到缺信息、需要复核或任务边界变化时，先双向交互，不要用“等完成结果不合格后再派一个新 agent”替代协作。派发时写明通信对象、等待条件和回传路径；能被后台并行处理的，不按顺序空等。
 
 ## 4. 代码与依赖（R8.5/R9/R12）
 

@@ -27,7 +27,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P2 已交付；P3.1–P3.7 已交付（P2.3 同时承运流水线失败通知，P3.4 为蓝绿切换与回滚，P3.5 为迁移兼容与共存演练，P3.6 为 staging 预演栈，P3.7 为质量门接线）；P3.8 机制与宿主侧前置已交付、生产首发与回滚待明确授权（见该行）；P3.9–P3.10 未开工；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-06 生产前置收口：OAuth 凭据、Resend 验证发件域、Jenkins age 凭据与生产密文已就绪；develop PR #63 与 master PR #64 均 CI 全绿并合并，分支已清理；生产执行仍未做 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.8 已交付（P2.3 同时承运流水线失败通知，P3.4 为蓝绿切换与回滚，P3.5 为迁移兼容与共存演练，P3.6 为 staging 预演栈，P3.7 为质量门接线，P3.8 为生产首发与回滚）；P3.9–P3.10 未开工；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-07 生产首发两次 Jenkins 发布（blue 首发、green 同 digest 复验）与 `--rollback` 均通过；master 未随本轮改动 |
 
 ## 🗺️ 计划总览
 
@@ -75,14 +75,14 @@ left side
 *** 账号注销（硬删除 + 级联清理，v0.77.0）
 *** 两步验证 TOTP + 恢复码（v0.89.0 → v0.89.1）
 *** 通行密钥（v0.91.0：独立登录 + 作为第二步）
-** 运维与可观测性 🚧 P0–P3.7 已交付，P3.8 前置已收口且代码/密文已合入 develop 与 master，生产执行待明确授权，P3.9–P3.10 未开工
+** 运维与可观测性 🚧 P0–P3.8 已交付，P3.9–P3.10 未开工
 *** 基础设施与收口 ✅（P0.0–P0.17：本地全栈、隧道、端口、SSH 与日志、prod 脱敏、密钥通道、审计最小化与保留）
 *** 指标、追踪与日志维度 ✅（P1.1–P1.5）
 *** 告警、面板与值班 ✅（P2.1–P2.3）
 *** CI 与签名发布 ✅（P3.1 九道门、P3.2 keyless 签 digest）
 *** 蓝绿切换与回滚 ✅（P3.4：上游文件 + reload + 观察窗 + 一键回滚）
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
-*** 发布链余项 🚧（P3.8 机制与前置已交付：OAuth、Resend、Jenkins 凭据、生产密文；develop #63 / master #64 已合并；生产首发与回滚待用户明确授权 / P3.9 审计实测 / P3.10 依赖自动升级）
+*** 发布链余项 🚧（P3.9 审计实测 / P3.10 依赖自动升级；P3.8 生产首发与回滚已于 2026-12-07 完成）
 *** 备份、恢复演练与密钥轮换 ⬜（P4.1–P4.5）
 *** 压测与故障演练 ⬜（P5.1–P5.3）
 *** Runbook 与对外接入 ⬜（P6–P7）
@@ -2434,7 +2434,7 @@ sequenceDiagram
 | P3.5 ✅ | 迁移兼容（已交付）：expand/contract 写进 `docs/ops-runbook.md`；`scripts/check-migrations.sh` 静态门（命名、已发布迁移不可变、破坏性语句需 `-- contract:` 注记）；`scripts/migration-coexistence-drill.sh` 共存演练（旧版与新版的 jar 各自构建，同库迁移后两版都要能服务）；`preflight.sh` 按 `migrations_changed` 接线，CI 新 job `migrations`，`docs/ci.md` 同步 | 静态门四用例（正常 ok / `DROP COLUMN` RED / 加 `-- contract:` 放行 / 改已发布迁移 RED）；演练连续两次 `DRILL: green (… 14 migration(s))`，插入 `V20990101000000__drill_drop.sql` 后 `DRILL: RED (new version exited during startup)` 且静态门同红，移除重建后复绿。细节见下方「迁移兼容与共存演练」 | 中 |
 | P3.6 ✅ | staging 预演（已交付）：脚本与 Caddyfile 上移复用——`deploy/lib/{release,switch-colour,stage-jar}.sh` 栈无关、`deploy/edge/Caddyfile` 参数化（`{$CADDY_ADMIN}` / `{$CADDY_SITE}`），两栈只差一份 `stack.env`；staging 栈 = `docker-compose.staging.yaml`（`name: ctt-staging`、容器 `ctt-stg-*`、库 `ctt_server_staging`、secrets `run-staging/`、`ddl-auto: validate`）+ 独立端口（edge `28080`、两色 `28081`/`8181` 与 `28082`/`8182`、Caddy admin `2029`、Prometheus `9190`、blackbox `9215`、postgres `25432`、redis `26379`、mailpit `2025`/`9025`）+ `{up,down,backup,restore-drill,rehearse}.sh`；`release.sh` 新增 `--no-jar` | `./deploy/local/on-engine.sh ./deploy/staging/rehearse.sh` → `STAGING: green (release blue → green, rollback → blue, restore; no breach in either window)`，145.81 s；恢复演练 `RESTORE: green (20261105120000, marker … survived, blue serving)`，`DROP SCHEMA` 级联 22 个对象后标记行、Flyway 历史与整栈都恢复。踩坑：引擎容器内没有 JDK（故 `--no-jar`）；刚重启、未接流量的颜色在 Prometheus 里**没有 `http_server_requests` 序列**（Micrometer 首次请求才注册计时器），窗口据此拒绝判绿 ⇒ 切换前先给它一次请求 | 中 |
 | P3.7 ✅ | **质量门接线与测试可终止性**：`jacocoTestCoverageVerification`（指令 80% / 分支 70%）此前只被声明、无人依赖——CI 靠命令行点名才生效，本地 `./gradlew check` 从不执行它；现 `dependsOn(tasks.test)` 并挂进 `check`，本地与流水线同一判据。`Test` 加任务级 20 分钟超时与 JUnit 每用例 5 分钟默认超时，悬停用例自己失败而不是耗满 runner；`gradle/verification-metadata.xml`（578 组件 sha256）由 `--write-verification-metadata` 生成，离线解析即校验 | 阈值临时提到 0.99 时 `jacocoTestCoverageVerification` 报 `Rule violated for bundle ctt-server: instructions covered ratio is 0.94, but expected minimum is 0.99` 并 `BUILD FAILED`（exit 1），恢复 0.80 后转绿；实测指令 94.78% / 分支 83.41%；`./gradlew check --offline` 3m28s 通过且校验和全部命中；`ci.yml` 删掉手工点名的注释与参数 | 中 |
-| P3.8 🚧 | **首次生产发布：按 digest 的蓝绿发布与回滚**：机制交付完成——`deploy/prod/`（overlay、两色 8090/8081 与 8093/8082、edge、上游变体、`stack.env`、`prod.env.example`、README）、`release.sh` 的 `--next`/`--image`/`--first-release` 与 digest 断言、Jenkinsfile 从单容器改为「验签 → 选空闲色 → `release.sh --image` → 打印回滚命令」。2026-12-07 新增 host-network helper 修复：正式 job `ctt-server-prod` 的 Data plane / Deploy / Report 在单个命名 helper 内运行，`--network host`、`--volumes-from jenkins-blueocean`、Docker socket group、loopback env、`/dev/tcp` 探针、仓库/Docker config/密钥/上游断言、`post always` 清理；修正 Data plane 过早断言 `image-ref` 与 Report 未传播 `switch-colour.sh` 失败。实现留在 `.worktrees/p3-8-host-helper` 的 `feature/p3-8-host-helper`，尚未提交/推送。见「生产两色与 digest 发布」与 `.omp/notes/p3-8-host-helper/review.md`。生产执行仍未做；正常凭据、OAuth、Resend、密文已收口 | 生产环境一次发布一次回滚：`docker inspect` 里运行中容器的镜像 digest 等于 Jenkins 传入值；切换后窗口内 `probe_success` 保持 1、应用 5xx = 0、p95 ≤ 300 ms；回滚后同样成立且旧色仍在服务。本地验证：`host-network-helper: PASS`、`bash -n`、`git diff --check`、Groovy 括号 76/76、`PREFLIGHT: green`；未触发 Jenkins 或生产 | 中 |
+| P3.8 ✅ | **首次生产发布：按 digest 的蓝绿发布与回滚**：机制交付完成——`deploy/prod/`（overlay、两色 8090/8081 与 8093/8082、edge、上游变体、`stack.env`、`prod.env.example`、README）、`release.sh` 的 `--next`/`--image`/`--first-release` 与 digest 断言、Jenkinsfile 从单容器改为「验签 → 选空闲色 → `release.sh --image` → 打印回滚命令」。2026-12-07 新增 host-network helper 修复：正式 job `ctt-server-prod` 的 Data plane / Deploy / Report 在单个命名 helper 内运行，`--network host`、`--volumes-from jenkins-blueocean`、Docker socket group、loopback env、`/dev/tcp` 探针、仓库/Docker config/密钥/上游断言、`post always` 清理；修正 Data plane 过早断言 `image-ref` 与 Report 未传播 `switch-colour.sh` 失败。见「生产两色与 digest 发布」与 `.omp/notes/p3-8-host-helper/review.md`。 | 生产执行完成：首发 build #4 验签 digest `sha256:756e6415…414737d` 部署到 blue，`docker inspect` 与运行 digest 一致，edge 上游 `127.0.0.1:8090`，300 s / 29 个 p95 样本下 `probe_success=1`、5xx=0、p95≈8.2 ms；第二次 build #5 同 digest 部署 green，edge 上游 `127.0.0.1:8093`，300 s / 29 样本同样健康（p95≈8.3 ms）；`release.sh --rollback --observe 300` 切回 blue，300 s / 30 样本 `probe_success=1`、5xx=0、p95≈6.7 ms，`EXIT=0`，两色容器均 healthy 且运行同一 digest。回滚后复核 edge 上游 8090、public probe=1、5xx=0、p95≈5.5 ms。host-helper 本地 `host-network-helper: PASS`、`bash -n`、`git diff --check`、Groovy 括号 76/76、`PREFLIGHT: green`；develop PR #74 merge 后执行生产 | 中 |
 | P3.9 | **首次生产部署后的审计保留实测**（原 P3.8，依赖 P3.8 的首次部署）：生产表由首次 prod 启动（Flyway）建立并产生真实审计后，确认 `AUDIT_RETENTION_DAYS` 生效（默认 180 天），用 P0.16b 同一查询集复测行数/表与索引体积/保留扫描与删除计划，核对启动日志与每轮清理汇总日志（cutoff、删除行数、耗时，零删除轮次也有记录）；若删除的顺序扫描成为瓶颈再评估索引或分批策略（结构变更须新迁移） | prod `audit_logs` 存在且 180 天策略生效；复测快照与开发参考分开记录；180 天稳态规模有生产实测值；清理汇总日志可核对（含零删除轮次） | 中 |
 | P3.10 | **依赖自动升级接入**：`renovate.json` 已在仓库（`baseBranches: ["develop"]`、容器镜像 / gradle+spring / actions 大版本三组、并发 3），但从未装 App，`gh pr list --search renovate` 只有自建 PR ⇒ 配置目前没有执行者。装上 Renovate App 即生效，无需改配置 | Renovate 开出第一张升级 PR 且其 CI 全绿 | 低 |
 
@@ -2639,8 +2639,21 @@ sequenceDiagram
 | 踩坑 | `deploy/prod/*.sh` wrapper 会 `export CTT_STACK_FILE`，用环境变量覆盖它测试无效——测库脚本要用 `CTT_STACK_FILE=… ./deploy/lib/release.sh`；`--force-recreate` 只在真有镜像替换时才有意义，`--image` 与 `--no-build` 必须同路 |
 | 判断 | 生产 overlay 不复用 staging 的，因为差异（宿主数据面、payload 目录、探针 job、部署事实文件）比共性多；但**脚本**必须复用，`deploy/prod/` 里只有 wrapper 与 stack 文件 |
 | 边界 | 不证明窗口之后的时间、也不回滚到比上一色更旧的版本（那要按 digest 重新发布）；`deploy/prod/prod.env` 与 `active.caddy` 是运行时状态，已 gitignore |
-| 前置收口与交付（2026-12-06） | 生产 GitHub OAuth App 建立后 Client ID 写入部署机 `prod.env`、Client Secret 经 `sops set` 写入生产载荷并哈希复核；Resend 子域 `ctt-mail.ahogek.com` 三条记录全部 Verified（以 API 精确值为准，权威 DNS 与公共解析器一致），`MAIL_FROM_ADDRESS=noreply@ctt-mail.ahogek.com` 写入 `prod.env`；既有 Jenkins 的 `ctt-sops-age-identity` 凭据已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 已在密文。仓库侧两个原子提交：生产密文载荷（非 AI）与计划/规则/记忆（AI），develop PR #63 CI 全绿后合并、合并后 push run 全绿；同步 master 仅带密文载荷，PR #64 CI 全绿后合并、合并后 push run 全绿；本地与远端功能分支均已删除，工作区回到 `develop` 且 clean。**生产发布与回滚未执行**，仍需用户对真实生产库写入的明确授权 |
-| 待办 | 生产首次发布与回滚**未执行**。2026-12-06 收口：生产 OAuth App 已建（Client ID → 部署机 `prod.env`，Secret → `secrets.prod.enc.yaml`）；Resend `ctt-mail.ahogek.com` 已 Verified，`MAIL_FROM_ADDRESS` 已填；现有 Jenkins 的 `ctt-sops-age-identity` 凭据已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 已在密文；原「DNS/vhost/ssh 公钥」三项中 ssh 已可用，DNS/vhost 归 P7.1、不是本行前置。剩余前置只有用户对真实生产库写入的明确授权；授权后按 `up.sh` → `release.sh --next --first-release --image <digest>` → 观察窗 → `--rollback` 执行 |
+| 前置收口与交付（2026-12-06） | 生产 GitHub OAuth App 建立后 Client ID 写入部署机 `prod.env`、Client Secret 写入生产载荷并哈希复核；Resend 子域 `ctt-mail.ahogek.com` 三条记录全部 Verified（以 API 精确值为准，权威 DNS 与公共解析器一致），`MAIL_FROM_ADDRESS=noreply@ctt-mail.ahogek.com` 写入 `prod.env`；既有 Jenkins 的 `ctt-sops-age-identity` 凭据已确认；`DB_PASSWORD`/`TOTP_ENCRYPTION_KEY` 已在密文。仓库侧两个原子提交：生产密文载荷（非 AI）与计划/规则/记忆（AI），develop PR #63 / master PR #64 均合并。生产发布与回滚已于 2026-12-07 完成 |
+| 收口 | 生产 OAuth、Resend、Jenkins age 凭据与生产密文已收口；host-helper 修复经 develop PR #74 合并后，2026-12-07 用验签 digest 完成 blue 首发、green 同 digest 复验与 `--rollback` 回 blue；执行细节见下一节「生产首发与回滚执行」 |
+
+### 生产首发与回滚执行（发布链，2026-12-07）
+
+| 项 | 内容 |
+|---|---|
+| 授权与分支 | 用户明确授权首发后执行；`feature/p3-8-host-helper` 已通过 develop PR #74 合并，master 未动，工作区在 `develop` |
+| 首发 | Jenkins `ctt-server-prod` #4 验签 `ghcr.io/ahogek/ctt-server@sha256:756e64152da74d4708d6a4c3ff2bfa383f592c2f7d55e25562d70e079414737d`，以 host-network helper 部署到空闲色 blue；`docker inspect` 的 `Config.Image` 与 `RepoDigests` 一致，edge 上游回读为 `127.0.0.1:8090` |
+| 首发观察窗 | 300 秒、29 个 p95 样本，`probe_success=1`、5xx=0、p95≈0.0082s；控制台复核 public probe=1、5xx=0、p95≈0.0082s |
+| green 复验 | 同 digest 的 build #5 部署到 green，edge 上游 `127.0.0.1:8093`，300 秒、29 样本，`probe_success=1`、5xx=0、p95≈0.0083s；两色容器均 healthy |
+| 回滚 | `./deploy/prod/release.sh --rollback --observe 300` 从 green 切回 blue（`EXIT=0`）；300 秒、30 个 p95 样本，`probe_success=1`、5xx=0、p95≈0.0067s；回滚后 blue 容器与 green 均 healthy 且运行验签 digest |
+| 回滚后复核 | edge 上游回到 `127.0.0.1:8090`，public probe=1、blue 5xx=0、p95≈0.0055s；Firefox/Jenkins tab `t379106240` 已关闭，临时 tab 文件已删除，worktree 与多余分支无残留 |
+| 边界 | 两次发布使用同一 digest，因此证明的是生产流水线驱动的蓝绿切换与旧色回滚，不证明跨版本回滚（旧版本须按先前 digest 重新发布）；观察窗只覆盖 300 秒，窗口之后由常态告警与面板承接 |
+
 
 ### 等待器按参数解析提交（发布链，2026-11-17，v0.119.1）
 
