@@ -1,13 +1,12 @@
 # Active Context
-- [2026-12-07] - Agent 并发执行边界（R29）
-    - 验收、审查、合并类任务派到 `.worktrees/<task>/` 的独立分支物理沙箱；全局依赖缓存共享，构建输出留在各自 worktree；主 agent 保留 merge 写权，子 agent 只回证据。develop 的 PR 不等 CI，CI 只守 master 与手动触发。
+- [2026-12-07] - AGENTS.md 结构重组与证据归档
+    - `AGENTS.md` 100 行，只保留可执行规则与旧编号索引；证据/事故/失败模式写入 `memory-bank/agent-rules-evidence.md`（63 行）。指针必须写清何时读、读什么、解决什么，不能让 AI 跳过核心边界。
+    - 补回核心边界：分支按变更性质决定——AI-only 记忆/计划/AGENTS 可直接在 develop；非 AI 代码/配置/测试与 CI/PR 走 feature/worktree；release/hotfix 只在真发布或热修。恢复 R10 计划账本规则：待办自洽、按行依赖、完成项写证据、状态不藏条件、无二级账本。
+- [2026-12-07] - Agent 并发执行边界（R29/R30）：验收/合并用 `.worktrees/<task>/` 隔离，非必要不等待，develop PR 不触发 CI。
 - [2026-12-07] - P3.8 首发决策事故与 R27/R28 边界
-    - 误用废弃 `ctt-server-test` 触发 #55，bridge 容器 loopback 使观察窗失败、回切完成；独立 reviewer 判 `CHANGES REQUIRED`，补出 management/app、edge admin/public 与回滚四处同类问题。新增 R27（正式入口）、R28（重大决策独立复核）。
-    - 修正：`ctt-server-prod` 正式 job；`DEPLOY_HOST` 统一驱动所有宿主端点；回滚失败不再静默；废弃 job 已删除。
-- [2026-12-07] - preflight 精确触发与并行化；版本-only 跳过冷解析/镜像构建，22s/2m41s green，版本 0.121.7。
-- [2026-12-07] - CI 监听事故：裸 `gh run watch` 卡死，改 `gh event listen` 事件版 waiter；PR #70/#71 green，禁止 10 秒轮询。
-- [2026-12-07] - CI/Jenkins 流程优化：develop push CI 关闭、PR CI 只守 master；`RELEASE_REF` 默认 master；临时源与浏览器标签边界固化。
-- [2026-12-06] - P3.8 生产前置收口：OAuth/Resend/Jenkins 凭据与密文就绪，生产执行已授权。
+    - 误用废弃 `ctt-server-test` 触发 #55，bridge loopback 使观察窗失败、回切完成；reviewer 判 `CHANGES REQUIRED`。`ctt-server-prod` 已建、废弃 job 已删、`DEPLOY_HOST` 统一端点，回滚失败不再静默。
+- [2026-12-07] - preflight 精确触发与并行化（22s/2m41s green）、CI waiter 改事件订阅、develop push/PR CI 关闭且 CI 只守 master；生产前置已授权。
+
 - [2026-11-26] - 生产端口避开宿主既有服务，钩子不再为删分支跑全量门（v0.121.1）
     - 背景：查部署机（`local-home-ubuntu`）时发现 `jenkins-blueocean` 占 **8080**、`searxng` 占 8181，而生产 overlay 的 blue 正是 8080 ⇒ 按原配置首发要么撞端口要么把 Jenkins 挡在门外；同时 `.githooks/pre-push` 无条件跑全量门，`git push --delete` 因此凭空空转 15 分钟并被超时打断
     - 变更：`deploy/prod/stack.env` 的 blue/green 应用端口改 **8090/8093**（管理端口 8081/8082 是与宿主 Prometheus 的契约，不变），overlay、两个上游、README 与 `docs/production-configuration.md` 的拓扑行同批改；`.githooks/pre-push` 读 stdin 的四列，`local_sha` 全零（删除远端 ref）即 `exit 0`
