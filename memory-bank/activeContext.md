@@ -1,9 +1,9 @@
 # Active Context
 - [2026-12-07] - 子 agent 交互边界：AI 不靠自行发现；eval `agent()` 的 `.send()`、`agent://<id>`、`agent://<id>?progress` 和 `agent://all` 是显式通道，已观察到 P38ReleaseOwner 向 Main 请求决策并收到回传，缺信息/需复核/边界变化先互问而不是失败后再派新 agent。P3.8 生产首发与回滚完成：用户授权后 Jenkins `ctt-server-prod` #4 用验签 digest 首发 blue（300 s / 29 样本、probe=1、5xx=0、p95≈8.2 ms），#5 同 digest 发布 green（300 s / 29 样本、p95≈8.3 ms），`release.sh --rollback --observe 300` 回 blue（300 s / 30 样本、p95≈6.7 ms，EXIT=0）；`docker inspect`、Caddy admin 上游与 Prometheus 复核通过，两色 healthy，浏览器 tab/worktree 已清理，master 未动。计划与验收记录同步，无代码变更故不 bump 版本。
 - [2026-12-07] - AGENTS.md 结构重组与 AI 产物位置收口
-    - `AGENTS.md` 100 行，只保留可执行规则与旧编号索引；AI 证据/事故/失败模式从 `memory-bank/` 移到 `.omp/notes/agent-boundaries/evidence.md`。工作产物按 `.omp/<category>/<topic>/` 命名，类别根不平铺、不按日期建目录；`memory-bank/` 只承载长期记忆。
+    - `AGENTS.md` 按分组保留核心规则与旧编号索引；AI 证据/事故/失败模式从 `memory-bank/` 移到 `.omp/notes/agent-boundaries/evidence.md`。工作产物按 `.omp/<category>/<topic>/` 命名，类别根不平铺、不按日期建目录；`memory-bank/` 只承载长期记忆。
     - 补回核心边界：分支按变更性质决定——AI-only 记忆/计划/AGENTS 可直接在 develop；非 AI 代码/配置/测试与 CI/PR 走 feature/worktree；release/hotfix 只在真发布或热修。恢复 R10 计划账本规则：待办自洽、按行依赖、完成项写证据、状态不藏条件、无二级账本。
-- [2026-12-07] - Agent 并发执行边界（R29/R30）：验收/合并用 `.worktrees/<task>/` 隔离，非必要不等待，develop PR 不触发 CI。
+- [2026-12-07] - Agent 并发执行边界（R29/R30）：验收/合并用 `.worktrees/<task>/` 隔离，非必要不等待，develop PR 不触发 CI；Git 交付委派按任务分流——AI-only develop 文档主 agent 直接提交，代码/CI/PR/merge 交 worktree 子 agent，派发写明授权范围、判据和 `agent://` 回传路径，worktree 只见已提交状态，结束清理。
 - [2026-12-07] - P3.8 首发决策事故与 R27/R28 边界
     - 误用废弃 `ctt-server-test` 触发 #55，bridge loopback 使观察窗失败、回切完成；reviewer 判 `CHANGES REQUIRED`。`ctt-server-prod` 已建、废弃 job 已删、`DEPLOY_HOST` 统一端点，回滚失败不再静默。
 - [2026-12-07] - preflight 精确触发与并行化（22s/2m41s green）、CI waiter 改事件订阅、develop push/PR CI 关闭且 CI 只守 master；生产前置已授权。
