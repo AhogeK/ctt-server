@@ -1,12 +1,12 @@
 # Active Context
+- [2026-12-07] - CI 监听事故：裸 `gh run watch` 卡死 20 分钟
+    - 事实与变更：PR #70 的 run `47735481790` 在 `02:32:23Z` 已 `completed/success`、5/5 全绿，但裸 `gh run watch` 卡到 1200s deadline；用户指出后直接读 API 结论并合并 `acab3b8`，合并前后 develop 最新 push run 仍是 `47649906212`，证明新「develop 无 push CI」生效。新增 `.github/scripts/wait-for-pr.sh`（`gh pr checks --watch --fail-fast` + deadline + API 终态），在 PR #70 实测 `VERDICT: green`；`docs/ci.md` 与 `AGENTS.md` 记录「裸 watcher 不是判据、超时先读 API」边界。
 - [2026-12-07] - CI/Jenkins 流程与 Agent 边界优化（计划：`.plans/ci-and-agent-boundary-optimization.md`）
-    - 变更：`ci.yml` 只保留 master 的 push CI，PR CI 与 workflow_dispatch 不变；Jenkins 新增 `RELEASE_REF`（默认 master，热修可显式 develop）并让 Checkout 使用它；新增 `scripts/tests/ci-workflow-boundary-test.sh` 且先红后绿并接入 `preflight.sh`；`docs/ci.md` 与 `docs/ops-runbook.md` 同步触发与热修说明。
-    - 边界：`AGENTS.md` 明确 master 必须当前回合明确授权、临时换源必须即时报告且不进提交、浏览器标签用完必须关闭并复查；develop 合并后不再空等 push run，master 合并仍等该提交上的全部 run。
-    - 验证：官方 Gradle distribution 自测 `http=200`（无需换源）；边界断言修改前 RED（`push branches=["develop","master"]`）、修改后 PASS；YAML 与完整 preflight 待跑。
+    - 变更：`ci.yml` push 仅 master、PR CI 保留；Jenkins 新增 `RELEASE_REF`（默认 master、热修可 develop）；边界断言先红后绿并接入 preflight；官方 Gradle URL 自测 `http=200`，无换源，完整 `PREFLIGHT: green`。
+    - 边界：master 必须当前回合明确授权；临时换源必须即时报告且不进提交；浏览器标签用完关闭并复查；develop 合并后不再等 push run。
 - [2026-12-06] - P3.8 生产前置收口与授权越界纠正
-    - 变更：接入机 root SSH 可用；DNS/vhost 归 P7.1；生产 OAuth App、Resend 发件域、Jenkins age 凭据与生产密文已就绪。首发连续暴露三个真实缺陷：`MissingCredentialsException` 类不存在、Jenkins bridge 网络的 `127.0.0.1` 数据面探针、docker.sock 组/凭据类型/宿主挂载路径；分别用窄异常判定、`DATA_PLANE_HOST` 参数、既有容器加组、Secret file 凭据与宿主符号链接修复。`appVersion` 升 0.121.3。
-    - 验证：Resend API 三条记录全 verified；权威 DNS 与公共解析器一致；SOPS 哈希复核通过；最新 master digest 本地 `verify-image.sh` 通过；截图误读 `rsend`/`rmta` 的坑已固化为「API 取值 → 权威 DNS → 公共解析器」规则。
-    - 边界：DNS/TLS 不是 P3.8 前置；生产执行只等明确授权。曾把「每次大阶段结束再一并 master PR」过度解读为授权、自行完成多次 master PR，已纠正为「无本轮明确指令不碰 master」；计划索引与 mindmap 也已同步。
+    - 变更：生产 OAuth、Resend、Jenkins 凭据与密文就绪；首发暴露并修复 `MissingCredentialsException`、bridge 网络探针、docker.sock/凭据类型/宿主挂载路径三类真实缺陷；`appVersion` 0.121.3。
+    - 验证与边界：Resend API 全 verified、权威 DNS 一致、digest 验签通过；生产执行只等明确授权；截图误读 `rsend`/`rmta` 固化为「API 取值 → 权威 DNS → 公共解析器」规则；master 授权过度解读已纠正。
 - [2026-11-26] - 生产端口避开宿主既有服务，钩子不再为删分支跑全量门（v0.121.1）
     - 背景：查部署机（`local-home-ubuntu`）时发现 `jenkins-blueocean` 占 **8080**、`searxng` 占 8181，而生产 overlay 的 blue 正是 8080 ⇒ 按原配置首发要么撞端口要么把 Jenkins 挡在门外；同时 `.githooks/pre-push` 无条件跑全量门，`git push --delete` 因此凭空空转 15 分钟并被超时打断
     - 变更：`deploy/prod/stack.env` 的 blue/green 应用端口改 **8090/8093**（管理端口 8081/8082 是与宿主 Prometheus 的契约，不变），overlay、两个上游、README 与 `docs/production-configuration.md` 的拓扑行同批改；`.githooks/pre-push` 读 stdin 的四列，`local_sha` 全零（删除远端 ref）即 `exit 0`
