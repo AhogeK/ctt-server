@@ -1,8 +1,8 @@
 # Continuous Integration
 
 `.github/workflows/ci.yml` runs on every pull request and on every push to
-`develop` or `master`. It answers one question — may this tree be merged? — and
-it answers with a red or green check rather than a judgement.
+`master`. It answers one question — may this tree be merged? — and it answers
+with a red or green check rather than a judgement.
 
 The Jenkins job in `Jenkinsfile` is **not** a gate, and it never builds. It
 pulls the digest `publish.yml` signed, verifies the signature against that
@@ -15,8 +15,8 @@ there as well would tie merge latency to a machine that also runs production.
 
 `master` is protected by a repository ruleset: it cannot be deleted, force-pushed,
 or written to directly — everything arrives through a pull request, and no one,
-administrators included, is on a bypass list. `develop` is unprotected; the gates
-still run on its pushes, they simply do not block anything there.
+administrators included, is on a bypass list. `develop` is unprotected and has
+no push CI; the pull request gate is its only automated gate.
 
 The gate job names in this workflow are the checks the ruleset requires before a
 merge; deleting or renaming one leaves a pending check that blocks every merge.
@@ -112,8 +112,8 @@ Two details keep this from becoming a way to merge without being tested:
   the output is git-ignored, which costs a few seconds and would catch a
   documentation pull request that also committed a rendered secret.
 
-Pushes to `develop` and `master` never take the short path: the classifier
-answers `code=true` for every event that is not a pull request.
+Pushes to `master` never take the short path: the classifier answers
+`code=true` for every event that is not a pull request.
 
 ## The image is built once
 
@@ -488,16 +488,17 @@ the `push` run while the pull request had passed. `.dockerignore` excludes
 `.github/*` and re-includes exactly that one file, so the classifier stays a
 single source; a change to the signatures applies to both paths.
 
-Re-running a job is therefore the right response to a 429 and the wrong
-response to a red test. Before concluding that a merge is fine, check the run
-the merge itself started: a pull request's green checks do not cover the `push`
-run on the base branch, which is a different run on a different commit.
+Re-running a job is therefore the right response to a 429 and the wrong response to a red test.
+Before concluding that a merge to `master` is fine, check the run the merge
+itself started: a pull request's green checks do not cover the `push` run on
+`master`, which is a different run on a different commit. A merge to `develop`
+has no push run to wait for; its pull request checks are the gate.
 
 | Symptom | Read as |
 | --- | --- |
 | `status code 429`, then the retry passes | registry throttling; nothing to fix |
 | `status code 429` on both attempts | wait a few minutes and re-run the job |
-| the `push` run is red while the pull request was green | the merge commit is untested — look at this run, not the pull request |
+| the `push` run on `master` is red while the pull request was green | the merge commit is untested — look at this run, not the pull request |
 
 ## When a gate fails, someone hears it
 

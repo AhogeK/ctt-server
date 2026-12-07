@@ -75,6 +75,7 @@ matches() {
 code_changed=0
 resolve_changed=0
 build_changed=0
+boundary_changed=0
 migrations_changed=0
 if [ "$all_tree" -eq 1 ]; then
   code_changed=1
@@ -98,6 +99,9 @@ else
   # so the drill runs for those too.
   matches '^(src/main/resources/db/migration/|scripts/check-migrations\.sh$|scripts/migration-coexistence-drill\.sh$|scripts/tests/check-migrations-test\.sh$|scripts/preflight\.sh$|\.github/workflows/ci\.yml$)' &&
     migrations_changed=1
+  # CI/Jenkins boundaries: the workflow trigger and the deploy ref are part of
+  # the release contract, so a change to either must pass the same assertions.
+  matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
 fi
 
 step=""
@@ -128,6 +132,12 @@ if [ "$master" -eq 1 ]; then
 fi
 
 run "format" ./gradlew -q spotlessCheck
+if [ "$boundary_changed" -eq 1 ]; then
+  run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh
+else
+  echo ""
+  echo "== ci boundary: skipped, the range touches no CI/Jenkins boundary"
+fi
 if [ "$migrations_changed" -eq 1 ]; then
   run "migrations" ./scripts/check-migrations.sh
   run "migration gate test" ./scripts/tests/check-migrations-test.sh
