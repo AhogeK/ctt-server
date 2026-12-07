@@ -1,12 +1,12 @@
 # Active Context
-- [2026-12-07] - CI 监听事故：裸 `gh run watch` 卡死 20 分钟
-    - 事实与变更：PR #70 的 run `47735481790` 在 `02:32:23Z` 已 `completed/success`、5/5 全绿，但裸 `gh run watch` 卡到 1200s deadline；用户指出后直接读 API 结论并合并 `acab3b8`，合并前后 develop 最新 push run 仍是 `47649906212`，证明新「develop 无 push CI」生效。`.github/scripts/wait-for-pr.sh` 从 10 秒轮询改为 `gh event listen` 一次订阅 check-suite 完成事件：开头与每个事件后各读一次 checks，硬截止后回读 API，避免高频调用 gh API；在 PR #70 实测 `VERDICT: green`。`docs/ci.md` 与 `AGENTS.md` 记录「裸 watcher 不是判据、禁止 10 秒级轮询」边界。
-- [2026-12-07] - CI/Jenkins 流程与 Agent 边界优化（计划：`.plans/ci-and-agent-boundary-optimization.md`）
-    - 变更：`ci.yml` push 仅 master、PR CI 保留；Jenkins 新增 `RELEASE_REF`（默认 master、热修可 develop）；边界断言先红后绿并接入 preflight；官方 Gradle URL 自测 `http=200`，无换源，完整 `PREFLIGHT: green`。
-    - 边界：master 必须当前回合明确授权；临时换源必须即时报告且不进提交；浏览器标签用完关闭并复查；develop 合并后不再等 push run。
+- [2026-12-07] - preflight 精确触发与并行化（计划：`.plans/preflight-scope-and-parallel.md`）
+    - `scripts/preflight.sh` 比较目录时忽略 `appVersion`，版本-only 改动不再跑 cold resolve/image build；独立门并行启动并汇总退出码；`scripts/tests/preflight-scope-test.sh` 先红后绿并接入脚本。版本-only 实测跳过两个昂贵门、22s green；`--tree` 强制全门并行 2m41s green；官方 Gradle URL 无换源。版本 0.121.7。
+- [2026-12-07] - CI 监听事故与事件版 waiter
+    - PR #70 run `47735481790` 在 `02:32:23Z` completed/success、5/5 全绿，裸 `gh run watch` 卡到 1200s deadline；合并 `acab3b8` 后 develop push run 仍是 `47649906212`。`.github/scripts/wait-for-pr.sh` 改为 `gh event listen` 一次订阅，开头与每事件后各读一次 checks，硬截止后回读 API；PR #70/#71 均 green；禁止 10 秒级轮询。
+- [2026-12-07] - CI/Jenkins 流程与 Agent 边界优化
+    - develop push CI 关闭、PR CI 保留；Jenkins `RELEASE_REF` 默认 master、热修可 develop；master 授权、临时源、浏览器标签边界固化。
 - [2026-12-06] - P3.8 生产前置收口与授权越界纠正
-    - 变更：生产 OAuth、Resend、Jenkins 凭据与密文就绪；首发暴露并修复 `MissingCredentialsException`、bridge 网络探针、docker.sock/凭据类型/宿主挂载路径三类真实缺陷；`appVersion` 0.121.3。
-    - 验证与边界：Resend API 全 verified、权威 DNS 一致、digest 验签通过；生产执行只等明确授权；截图误读 `rsend`/`rmta` 固化为「API 取值 → 权威 DNS → 公共解析器」规则；master 授权过度解读已纠正。
+    - 生产 OAuth/Resend/Jenkins 凭据与密文就绪；首发暴露并修复三类真实缺陷；验证与边界已记录，生产执行仍只等明确授权。
 - [2026-11-26] - 生产端口避开宿主既有服务，钩子不再为删分支跑全量门（v0.121.1）
     - 背景：查部署机（`local-home-ubuntu`）时发现 `jenkins-blueocean` 占 **8080**、`searxng` 占 8181，而生产 overlay 的 blue 正是 8080 ⇒ 按原配置首发要么撞端口要么把 Jenkins 挡在门外；同时 `.githooks/pre-push` 无条件跑全量门，`git push --delete` 因此凭空空转 15 分钟并被超时打断
     - 变更：`deploy/prod/stack.env` 的 blue/green 应用端口改 **8090/8093**（管理端口 8081/8082 是与宿主 Prometheus 的契约，不变），overlay、两个上游、README 与 `docs/production-configuration.md` 的拓扑行同批改；`.githooks/pre-push` 读 stdin 的四列，`local_sha` 全零（删除远端 ref）即 `exit 0`
