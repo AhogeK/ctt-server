@@ -45,6 +45,12 @@ pipeline {
         string(name: 'DATA_PLANE_HOST',
                defaultValue: '127.0.0.1',
                description: 'Address the Jenkins agent uses to reach the host PostgreSQL and Redis')
+        // Normal releases use master. An approved hotfix can point the same
+        // job at develop without first merging master; master remains the
+        // default so a silent branch change cannot ship unreviewed code.
+        string(name: 'RELEASE_REF',
+               defaultValue: 'master',
+               description: 'Git ref the deploy job checks out; master for normal releases')
     }
 
     environment {
@@ -58,7 +64,7 @@ pipeline {
             steps {
                 dir("${REPO_DIR}") {
                     git url: 'https://github.com/AhogeK/ctt-server.git',
-                        branch: 'master'
+                        branch: "${params.RELEASE_REF}"
                 }
             }
         }

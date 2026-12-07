@@ -176,6 +176,11 @@ pre-flight port probe reaches the host's PostgreSQL and Redis. The default
 `127.0.0.1` remains correct for an agent that runs on the host; the address is a
 deployment fact supplied by the trigger, not stored in the repository.
 
+`RELEASE_REF` chooses the Git ref the job checks out. It defaults to `master`,
+so a normal release still starts from protected code. An approved hotfix may set
+`RELEASE_REF=develop` to run the same verified job without first merging master;
+the master sync still needs its own explicit authorization.
+
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.
 echo "$GHCR_TOKEN" | docker login ghcr.io --username AhogeK --password-stdin
