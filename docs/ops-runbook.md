@@ -271,6 +271,11 @@ secret-bearing and live for about 28 days before pruning. Deletion happens only
 after a new copy has been verified and published; the deployment and access
 hosts never hold the private key.
 
+`RELEASE_REF` chooses the Git ref the job checks out. It defaults to `master`,
+so a normal release still starts from protected code. An approved hotfix may set
+`RELEASE_REF=develop` to run the same verified job without first merging master;
+the master sync still needs its own explicit authorization.
+
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.
 echo "$GHCR_TOKEN" | docker login ghcr.io --username AhogeK --password-stdin
