@@ -1,6 +1,6 @@
 # Plan: Jenkins release entrypoint and host-address contract
 
-Date: 2026-12-07 · Status: in-progress
+Date: 2026-12-07 · Status: locally verified, awaiting commit authorization
 
 ## Objective
 
@@ -25,6 +25,7 @@ Make P3.8 production release safe to execute from the existing Jenkins server wi
 5. Commit to develop, open a PR, wait with the event-driven waiter and merge.
 6. Trigger `ctt-server-prod` with a verified digest, `DEPLOY_HOST=192.168.5.178`, `RELEASE_REF=develop` and an observation window; verify release and rollback.
 7. Record evidence in this plan and memory.
+8. Reviewer verdict `CHANGES REQUIRED` applied in `.worktrees/p3-8-host-helper`: one named host-network helper for Data plane/Deploy/Report, volumes-from, socket group, loopback env, `/dev/tcp`, required-file assertions, post-always cleanup; fixed premature `image-ref` assertion and Report failure propagation. Local verification: `host-network-helper: PASS`, `bash -n`, `git diff --check`, Groovy braces 76/76, `PREFLIGHT: green`. No commit, push, Jenkins trigger or production command performed.
 
 ## Dependencies
 

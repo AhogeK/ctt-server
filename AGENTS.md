@@ -2,7 +2,7 @@
 
 > 本文件由 AI 自动维护，人类请勿手动编辑。
 >
-> AGENTS 保留**核心边界、触发条件和执行规则**；`memory-bank/` 只承载证据、机制与长案例，不替代规则。指针必须写明「何时读、读哪个文件、解决什么问题」，不能只给路径；AI 不得因指针存在而跳过核心边界。
+> AGENTS 保留**核心边界、触发条件和执行规则**；`memory-bank/` 只承载长期记忆、系统机制与领域知识，AI 工作产物放 `.omp/`。指针必须写明「何时读、读哪个文件、解决什么问题」；AI 不得因指针存在而跳过核心边界。
 
 ## 0. 执行顺序
 
@@ -22,7 +22,7 @@
 - 领域知识按 `memory-bank/domains/<domain>/` 五件套沉淀；按需读取 meta → principles/scenarios → practices → references → 源码。高风险语义（API 契约、DB 语义、消息 schema、状态机、历史兼容、安全策略）确认归人。
 - 当前行为回代码/配置，契约意图回迁移/决策，历史原因回提交/复盘；禁止把代码实现直接当业务规则，或用旧文档覆盖已变代码。
 - AGENTS 规则更新：记录问题 → 修改规则 → 写 activeContext → 等用户确认；删除标 `[已废弃]` 并保留序号。
-- `docs/` 只放面向使用者的英文文档；ADR 放 `docs/decisions/`，只写外部读者能独立理解的内容，追溯方向为计划 → ADR。人机共读计划放 `.plans/`（中文，仅 develop），AI 工作产物放 `.omp/<category>/<YYYY-MM-DD>/<kebab-topic>.md`。禁止临时文件，任务结束删除误创建文件。
+- `docs/` 只放面向使用者的英文文档；ADR 放 `docs/decisions/`，只写外部读者能独立理解的内容，追溯方向为计划 → ADR。人机共读计划放 `.plans/`（中文，仅 develop）；其余 AI 工作产物一律放 `.omp/<category>/<topic>/`，类别用 `plans` / `design` / `reports` / `research` / `notes` / `acceptance` / `requirements`，主题目录用 kebab-case，禁止在类别根目录平铺或按日期建目录；`.omp/` 顶层只放 `README.md`。禁止临时文件，任务结束删除误创建文件。
 
 ## 2. Git 授权、提交与分支（R6/R6.5/R15/R17/R18）
 
@@ -33,6 +33,7 @@
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
 - 代码/配置/测试类实施第一步先起分支；例外只有只读调查与纯状态检查。未提交改动停在 develop 上会被 pull/switch/stash 搅乱，事后迁移分支也带不走构建上下文。
 - 主 agent 默认留在 `develop` 做集成、调度与 AI 记录；非 AI 代码/配置/测试的验收与合并放到 worktree 子 agent 分支，共享依赖缓存、隔离构建输出。
+- worktree 是有生命周期的任务资源，不是常驻环境：目录固定为 `.worktrees/<kebab-purpose>/`，按任务或产物命名，不按 agent 名命名；多个 agent 做同一任务且写集不重叠时可共享该目录，必须由主 agent 在派发时声明共享职责和写边界。需要隔离写冲突时再派生 `.worktrees/<kebab-purpose>-<role>/`，role 用 `impl` / `review` / `release` 等语义角色，不用随机 agent id。只在实际并行任务开始时创建，任务完成、失败或取消后立即 `git worktree remove` 并删除对应临时分支。不得为预览、待用或“以后可能用”预先创建；结束前用 `git worktree list` 复查，只允许存在当前仍在运行的任务目录。
 
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；master 合并后查该 merge commit 上全部 run。禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
@@ -42,6 +43,7 @@
 - 讨论信号（为什么/能不能/是否应该/你看呢）先分析方案，确认后实施；验证、跑门、补记录、派发工作流、按既定计划推进这类自主可定的事直接做并报告结果，不拿来问用户。只有不可逆、有外部影响或用户明确保留决定权的操作需要授权。
 - 语言/框架版本、架构、数据模型不得擅自改；重大决策（发布/回滚、部署入口与凭证、网络暴露、CI/CD 身份、数据迁移/删除、不可逆副作用）必须先由独立只读 reviewer 给出 APPROVE 或 CHANGES REQUIRED。
 - **计划账本（R10 核心）**：多步骤任务先建 todo；每项只含当前步可完成的内容，依赖后续活动的部分拆到后续任务。计划按行自上而下执行，验收只能依赖上方已完成行；需要域名、证书、生产数据、外部账号等下游产物时，把验收放到真正具备条件的阶段行。完成项必须写交付物、验证证据、边界/未执行项与重访触发，状态列禁止「已达成但未达成」混合叙述；禁止二级「遗留/待办总表」，过程记录就地写在行里。
+- **后台子 agent 的真实边界（已实测）**：当前 harness 下只要还有 background job，主 turn 就保持运行态，终端显示 `Waiting for background jobs`；`task` pinned 与 eval `agent()` 未等待句柄都不能同时做到“后台运行 + 主进程非运行态”。但**中途主动提醒可行**：`bash` 的 `notify` 是助手侧 follow-up，`out://` 是会话内阶段总结，二者不等于用户侧通知。用户侧通知用 `cmux notify`（`cmux notify --help`：title/subtitle/body、`--desktop` 默认 true、Notifications panel/sidebar badge/pane ring）；已实测退出 0、返回通知 id，且用户确认收到。osascript 桌面通知也已实测收到，但它是通用 macOS 通知，不是 cmux 内通知。通知是执行动作，不释放 Turn 生命周期。要真正结束就不要留后台任务；禁止宣称已结束而实际仍在等待。
 
 ## 4. 代码与依赖（R8.5/R9/R12）
 

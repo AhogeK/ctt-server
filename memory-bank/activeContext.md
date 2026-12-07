@@ -1,12 +1,12 @@
 # Active Context
-- [2026-12-07] - AGENTS.md 结构重组与证据归档
-    - `AGENTS.md` 100 行，只保留可执行规则与旧编号索引；证据/事故/失败模式写入 `memory-bank/agent-rules-evidence.md`（63 行）。指针必须写清何时读、读什么、解决什么，不能让 AI 跳过核心边界。
+- [2026-12-07] - 用户侧通知通道已按证据区分：bash `notify` 是助手侧 follow-up，`out://` 是会话内总结；`cmux notify` 系统级通知已实测 exit 0、返回 id 且用户确认收到；osascript 桌面通知也收到。通知不释放 Turn，主 turn 有 background job 仍是运行态。P3.8 host-helper 修复已在 worktree 完成并通过 `host-network-helper: PASS` / `PREFLIGHT: green`，尚未提交或触发 Jenkins。
+- [2026-12-07] - AGENTS.md 结构重组与 AI 产物位置收口
+    - `AGENTS.md` 100 行，只保留可执行规则与旧编号索引；AI 证据/事故/失败模式从 `memory-bank/` 移到 `.omp/notes/agent-boundaries/evidence.md`。工作产物按 `.omp/<category>/<topic>/` 命名，类别根不平铺、不按日期建目录；`memory-bank/` 只承载长期记忆。
     - 补回核心边界：分支按变更性质决定——AI-only 记忆/计划/AGENTS 可直接在 develop；非 AI 代码/配置/测试与 CI/PR 走 feature/worktree；release/hotfix 只在真发布或热修。恢复 R10 计划账本规则：待办自洽、按行依赖、完成项写证据、状态不藏条件、无二级账本。
 - [2026-12-07] - Agent 并发执行边界（R29/R30）：验收/合并用 `.worktrees/<task>/` 隔离，非必要不等待，develop PR 不触发 CI。
 - [2026-12-07] - P3.8 首发决策事故与 R27/R28 边界
     - 误用废弃 `ctt-server-test` 触发 #55，bridge loopback 使观察窗失败、回切完成；reviewer 判 `CHANGES REQUIRED`。`ctt-server-prod` 已建、废弃 job 已删、`DEPLOY_HOST` 统一端点，回滚失败不再静默。
 - [2026-12-07] - preflight 精确触发与并行化（22s/2m41s green）、CI waiter 改事件订阅、develop push/PR CI 关闭且 CI 只守 master；生产前置已授权。
-
 - [2026-11-26] - 生产端口避开宿主既有服务，钩子不再为删分支跑全量门（v0.121.1）
     - 背景：查部署机（`local-home-ubuntu`）时发现 `jenkins-blueocean` 占 **8080**、`searxng` 占 8181，而生产 overlay 的 blue 正是 8080 ⇒ 按原配置首发要么撞端口要么把 Jenkins 挡在门外；同时 `.githooks/pre-push` 无条件跑全量门，`git push --delete` 因此凭空空转 15 分钟并被超时打断
     - 变更：`deploy/prod/stack.env` 的 blue/green 应用端口改 **8090/8093**（管理端口 8081/8082 是与宿主 Prometheus 的契约，不变），overlay、两个上游、README 与 `docs/production-configuration.md` 的拓扑行同批改；`.githooks/pre-push` 读 stdin 的四列，`local_sha` 全零（删除远端 ref）即 `exit 0`
