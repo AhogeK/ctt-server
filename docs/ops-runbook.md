@@ -169,17 +169,21 @@ and says the package has to be publicly pullable — `cosign` reads the
 signature from the transparency log and the attestation from the registry, so
 the check itself works either way, but `docker pull` does not.
 
+The deploy job on the existing Jenkins server is named `ctt-server-prod`. A
+job named `ctt-server-test` is deprecated and must not be used for a release.
 When the Jenkins controller runs as a bridge container instead of on the
 deployment host, loopback inside the job is not the host loopback. Pass
-`DATA_PLANE_HOST=<host-reachable address>` when starting the build so the
-pre-flight port probe reaches the host's PostgreSQL and Redis. The default
-`127.0.0.1` remains correct for an agent that runs on the host; the address is a
-deployment fact supplied by the trigger, not stored in the repository.
+`DEPLOY_HOST=<host-reachable address>` when starting the build. The same value
+drives the data-plane probe, Prometheus, the edge admin and public ports, and
+the application readiness probes; it is a deployment fact supplied by the
+trigger, never stored in the repository. The application containers still use
+loopback for PostgreSQL and Redis because they are host-networked.
 
 `RELEASE_REF` chooses the Git ref the job checks out. It defaults to `master`,
-so a normal release still starts from protected code. An approved hotfix may set
-`RELEASE_REF=develop` to run the same verified job without first merging master;
-the master sync still needs its own explicit authorization.
+so a normal release starts from protected code. While a fix is still on
+develop, the trigger must set `RELEASE_REF=develop` explicitly; the master sync
+still needs its own authorization.
+
 
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.

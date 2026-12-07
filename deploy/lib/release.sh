@@ -30,7 +30,9 @@ cd "$(dirname "$0")/../.."
 . "$(dirname "$0")/load-stack.sh"
 read -r -a compose <<<"docker compose $CTT_COMPOSE_FILES"
 prometheus=$CTT_PROMETHEUS_URL
-edge=http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT
+edge="${CTT_EDGE_URL:-http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT}"
+app_host="${CTT_APP_HOST:-127.0.0.1}"
+
 
 # Prove the colour runs the bytes the caller verified. A release that reports
 # "replaced" while the container still holds an older image is exactly the
@@ -204,9 +206,11 @@ if [ "$rollback" -eq 0 ]; then
   # in the middle of a release would turn a code change into an outage of its own.
   management="$(management_of "$target")"
   deadline=$((SECONDS + 180))
-  until curl -sf "http://127.0.0.1:$management/actuator/health/readiness" >/dev/null 2>&1; do
+  until curl -sf "http://$app_host:$management/actuator/health/readiness" >/dev/null 2>&1; do
+
     if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "$target never became ready; $current is still serving" >&2
+      echo "$target never became ready at http://$app_host:$management; $current is still serving" >&2
+
       exit 1
     fi
     sleep 3
@@ -225,7 +229,8 @@ if [ "$rollback" -eq 0 ]; then
   # and the edge is still pointing at the other colour, so nothing else will
   # call it. The management port does not count: its endpoints are not timed.
   port="$(port_of "$target")"
-  curl -sf -o /dev/null "http://127.0.0.1:$port/ctt-server/api/v1/config/public" || true
+  curl -sf -o /dev/null "http://$app_host:$port/ctt-server/api/v1/config/public" || true
+
 fi
 
 # The window computes rates from the target slot, and a rate needs two scrapes: a
@@ -305,7 +310,10 @@ while [ "$elapsed" -lt "$observe" ]; do
       echo "  fix forward: both colours breach the window" >&2
     else
       echo "  returning traffic to $current" >&2
-      "$(dirname "$0")/switch-colour.sh" "$current" >&2 || true
+      if ! "$(dirname "$0")/switch-colour.sh" "$current" >&2; then
+        echo "  traffic did not return to $current; stop and fix the edge before retrying" >&2
+        exit 1
+      fi
     fi
     exit 1
   fi
