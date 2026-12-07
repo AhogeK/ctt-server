@@ -1,12 +1,13 @@
 # Active Context
-- [2026-12-07] - preflight 精确触发与并行化（计划：`.plans/preflight-scope-and-parallel.md`）
-    - `scripts/preflight.sh` 比较目录时忽略 `appVersion`，版本-only 改动不再跑 cold resolve/image build；独立门并行启动并汇总退出码；`scripts/tests/preflight-scope-test.sh` 先红后绿并接入脚本。版本-only 实测跳过两个昂贵门、22s green；`--tree` 强制全门并行 2m41s green；官方 Gradle URL 无换源。版本 0.121.7。
-- [2026-12-07] - CI 监听事故与事件版 waiter
-    - PR #70 run `47735481790` 在 `02:32:23Z` completed/success、5/5 全绿，裸 `gh run watch` 卡到 1200s deadline；合并 `acab3b8` 后 develop push run 仍是 `47649906212`。`.github/scripts/wait-for-pr.sh` 改为 `gh event listen` 一次订阅，开头与每事件后各读一次 checks，硬截止后回读 API；PR #70/#71 均 green；禁止 10 秒级轮询。
-- [2026-12-07] - CI/Jenkins 流程与 Agent 边界优化
-    - develop push CI 关闭、PR CI 保留；Jenkins `RELEASE_REF` 默认 master、热修可 develop；master 授权、临时源、浏览器标签边界固化。
-- [2026-12-06] - P3.8 生产前置收口与授权越界纠正
-    - 生产 OAuth/Resend/Jenkins 凭据与密文就绪；首发暴露并修复三类真实缺陷；验证与边界已记录，生产执行仍只等明确授权。
+- [2026-12-07] - Agent 并发执行边界（R29）
+    - 验收、审查、合并类任务派到 `.worktrees/<task>/` 的独立分支物理沙箱；全局依赖缓存共享，构建输出留在各自 worktree；主 agent 保留 merge 写权，子 agent 只回证据。develop 的 PR 不等 CI，CI 只守 master 与手动触发。
+- [2026-12-07] - P3.8 首发决策事故与 R27/R28 边界
+    - 误用废弃 `ctt-server-test` 触发 #55，bridge 容器 loopback 使观察窗失败、回切完成；独立 reviewer 判 `CHANGES REQUIRED`，补出 management/app、edge admin/public 与回滚四处同类问题。新增 R27（正式入口）、R28（重大决策独立复核）。
+    - 修正：`ctt-server-prod` 正式 job；`DEPLOY_HOST` 统一驱动所有宿主端点；回滚失败不再静默；废弃 job 已删除。
+- [2026-12-07] - preflight 精确触发与并行化；版本-only 跳过冷解析/镜像构建，22s/2m41s green，版本 0.121.7。
+- [2026-12-07] - CI 监听事故：裸 `gh run watch` 卡死，改 `gh event listen` 事件版 waiter；PR #70/#71 green，禁止 10 秒轮询。
+- [2026-12-07] - CI/Jenkins 流程优化：develop push CI 关闭、PR CI 只守 master；`RELEASE_REF` 默认 master；临时源与浏览器标签边界固化。
+- [2026-12-06] - P3.8 生产前置收口：OAuth/Resend/Jenkins 凭据与密文就绪，生产执行已授权。
 - [2026-11-26] - 生产端口避开宿主既有服务，钩子不再为删分支跑全量门（v0.121.1）
     - 背景：查部署机（`local-home-ubuntu`）时发现 `jenkins-blueocean` 占 **8080**、`searxng` 占 8181，而生产 overlay 的 blue 正是 8080 ⇒ 按原配置首发要么撞端口要么把 Jenkins 挡在门外；同时 `.githooks/pre-push` 无条件跑全量门，`git push --delete` 因此凭空空转 15 分钟并被超时打断
     - 变更：`deploy/prod/stack.env` 的 blue/green 应用端口改 **8090/8093**（管理端口 8081/8082 是与宿主 Prometheus 的契约，不变），overlay、两个上游、README 与 `docs/production-configuration.md` 的拓扑行同批改；`.githooks/pre-push` 读 stdin 的四列，`local_sha` 全零（删除远端 ref）即 `exit 0`

@@ -38,13 +38,14 @@ pipeline {
         string(name: 'OBSERVE_SECONDS',
                defaultValue: '300',
                description: 'How long traffic is watched on the new colour before the release is called')
-        // The deploy job is written for an agent on the deployment host, where
-        // loopback reaches the host processes. When the controller runs in a
-        // bridge container, the caller supplies the host address instead; the
-        // deployment fact stays in the triggering parameters, not in this file.
-        string(name: 'DATA_PLANE_HOST',
+        // The deploy controller may run in a bridge container. One host
+        // address drives the data-plane preflight, Prometheus, the edge and
+        // the application endpoints; the app containers still use loopback
+        // for PostgreSQL and Redis because they are host-networked.
+        string(name: 'DEPLOY_HOST',
                defaultValue: '127.0.0.1',
-               description: 'Address the Jenkins agent uses to reach the host PostgreSQL and Redis')
+               description: 'Host address the agent uses for PostgreSQL, Redis, Prometheus, the edge and readiness probes')
+
         // Normal releases use master. An approved hotfix can point the same
         // job at develop without first merging master; master remains the
         // default so a silent branch change cannot ship unreviewed code.
@@ -99,15 +100,21 @@ pipeline {
                     // through a switch.
                     sh '''
                         set -eu
-                        host="${DATA_PLANE_HOST:-127.0.0.1}"
-                        for port in 5432 6379; do
+                        host="${DEPLOY_HOST:-127.0.0.1}"
+                        echo "checking the deployment host at $host"
+                        for port in 5432 6379 9090; do
                             if ! python3 -c "import socket, sys; s = socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('$host', $port)))"; then
                                 echo "$host:$port is not accepting connections on the deployment host" >&2
                                 exit 1
                             fi
                         done
-                        echo "the host's PostgreSQL and Redis answer on $host:5432 and $host:6379"
+                        curl -sf --max-time 5 "http://$host:9090/-/ready" >/dev/null || {
+                            echo "Prometheus is not answering on $host:9090; the observation window needs the probes" >&2
+                            exit 1
+                        }
+                        echo "the host's PostgreSQL, Redis and Prometheus answer on $host"
                     '''
+
                 }
             }
         }
@@ -198,44 +205,55 @@ pipeline {
         stage('Deploy') {
             steps {
                 dir("${REPO_DIR}") {
-                    sh '''
-                        set -eu
-                        export SECRET_GID="${SECRET_GID:-$(id -g)}"
+                    withEnv(["DEPLOY_HOST=${params.DEPLOY_HOST}",
+                             "CTT_PROMETHEUS_URL=http://${params.DEPLOY_HOST}:9090",
+                             "CTT_EDGE_URL=http://${params.DEPLOY_HOST}:18080",
+                             "CTT_EDGE_ADMIN_URL=http://${params.DEPLOY_HOST}:2019",
+                             "CTT_APP_HOST=${params.DEPLOY_HOST}"]) {
+                        sh '''
+                            set -eu
+                            export SECRET_GID="${SECRET_GID:-$(id -g)}"
+                            echo "observation targets: prometheus=${CTT_PROMETHEUS_URL} edge=${CTT_EDGE_URL} admin=${CTT_EDGE_ADMIN_URL} app=${CTT_APP_HOST}"
 
-                        # The edge only; colours start through the release, so a
-                        # container never comes up from an unverified image.
-                        ./deploy/prod/up.sh
+                            # The edge only; colours start through the release, so a
+                            # container never comes up from an unverified image.
+                            ./deploy/prod/up.sh
 
-                        if [ ! -s build/jenkins/image-ref ]; then
-                            echo "the verify stage recorded no reference; a deploy without one would run whatever Compose finds" >&2
-                            exit 1
-                        fi
-                        IMAGE_REF="$(cat build/jenkins/image-ref)"
-                        export IMAGE_REF
+                            for port in 18080 2019; do
+                                if ! python3 -c "import socket, sys; s = socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('$DEPLOY_HOST', $port)))"; then
+                                    echo "$DEPLOY_HOST:$port is not answering after the edge started" >&2
+                                    exit 1
+                                fi
+                            done
+                            curl -sf --max-time 5 "$CTT_EDGE_ADMIN_URL/config/" >/dev/null || {
+                                echo "the edge admin is not answering on $CTT_EDGE_ADMIN_URL" >&2
+                                exit 1
+                            }
 
-                        serving="$(./deploy/prod/switch-colour.sh)" || { echo "cannot read which colour serves now; is the edge up?" >&2; exit 1; }
-                        serving="${serving%% *}"
+                            if [ ! -s build/jenkins/image-ref ]; then
+                                echo "the verify stage recorded no reference; a deploy without one would run whatever Compose finds" >&2
+                                exit 1
+                            fi
+                            IMAGE_REF="$(cat build/jenkins/image-ref)"
+                            export IMAGE_REF
 
-                        # Which colour a release means is a rule release.sh owns
-                        # (--next). The job only adds the one fact it can see: a
-                        # host where no colour runs needs the explicit first-release
-                        # flag, or a broken edge would look like a fresh install.
-                        # The window is the release: it fails, and sends traffic
-                        # back, on the first probe failure, 5xx or p95 above the
-                        # contract, and --image makes it check the container
-                        # against the digest afterwards.
-                        set -- --next --image "$IMAGE_REF" --observe "${OBSERVE_SECONDS}"
-                        case "$serving" in
-                            unknown) set -- --first-release "$@"
-                                     echo "nothing is serving yet: this is the first release" ;;
-                            blue|green) ;;
-                            *) echo "cannot read which colour serves now: $serving" >&2; exit 1 ;;
-                        esac
-                        ./deploy/prod/release.sh "$@"
-                    '''
+                            serving="$(./deploy/prod/switch-colour.sh)" || { echo "cannot read which colour serves now; is the edge up?" >&2; exit 1; }
+                            serving="${serving%% *}"
+
+                            set -- --next --image "$IMAGE_REF" --observe "${OBSERVE_SECONDS}"
+                            case "$serving" in
+                                unknown) set -- --first-release "$@"
+                                         echo "nothing is serving yet: this is the first release" ;;
+                                blue|green) ;;
+                                *) echo "cannot read which colour serves now: $serving" >&2; exit 1 ;;
+                            esac
+                            ./deploy/prod/release.sh "$@"
+                        '''
+                    }
                 }
             }
         }
+
 
         stage('Report') {
             steps {
