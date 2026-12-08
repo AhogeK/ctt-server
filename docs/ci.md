@@ -1,8 +1,8 @@
 # Continuous Integration
 
-`.github/workflows/ci.yml` runs on every pull request and on every push to
-`develop` or `master`. It answers one question — may this tree be merged? — and
-it answers with a red or green check rather than a judgement.
+`.github/workflows/ci.yml` runs on every pull request targeting `master` and on
+every push to `master`. It answers one question — may this tree be merged? —
+and it answers with a red or green check rather than a judgement.
 
 The Jenkins job in `Jenkinsfile` is **not** a gate, and it never builds. It
 pulls the digest `publish.yml` signed, verifies the signature against that
@@ -15,8 +15,9 @@ there as well would tie merge latency to a machine that also runs production.
 
 `master` is protected by a repository ruleset: it cannot be deleted, force-pushed,
 or written to directly — everything arrives through a pull request, and no one,
-administrators included, is on a bypass list. `develop` is unprotected; the gates
-still run on its pushes, they simply do not block anything there.
+administrators included, is on a bypass list. `develop` is unprotected and has
+neither push CI nor pull-request CI; the gate runs on the later `master` sync
+pull request.
 
 The gate job names in this workflow are the checks the ruleset requires before a
 merge; deleting or renaming one leaves a pending check that blocks every merge.
@@ -28,6 +29,20 @@ in that list it reports on the pull request but does not block the merge.
 Branch naming, where each branch is cut from, and the tag rules live in one
 place — [the branch model in `AGENTS.md`](../AGENTS.md) — so they cannot drift
 between the two documents.
+
+## Dependency updates
+
+The Renovate App is installed on `AhogeK/ctt-server` only, with access scoped to
+that repository. It reads `.github/renovate.json` from the default branch
+(`master`); `baseBranchPatterns` sends its pull requests to `develop`, and
+`:dependencyDashboard` keeps a dependency dashboard issue in the repository.
+
+Pull requests into `develop` intentionally have no CI: `ci.yml` triggers on
+pull requests targeting `master` and on pushes to `master`. CI evidence for a
+Renovate update is therefore a manual `workflow_dispatch` on that pull request's
+head SHA, or the `CI` run on the later `master` sync pull request. The gitleaks
+and trivy pins in `ci.yml` are outside Renovate's current `packageRules` and
+still move by hand.
 
 ## What runs
 
