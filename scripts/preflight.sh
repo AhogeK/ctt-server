@@ -22,9 +22,11 @@
 #                    were the ones that blocked a push for no reason.
 #   build inputs     docker build — Dockerfile, context, Gradle wiring
 #   --tree           run every step regardless of what the range touches
+#   --base <ref>     compare against this ref instead of origin/develop;
+#                    master-sync branches should use --base origin/master
 #   --master         also: the range must carry no AI-only paths
 #
-# Usage: scripts/preflight.sh [--tree] [--master]
+# Usage: scripts/preflight.sh [--tree] [--master] [--base <ref>]
 # Prints PREFLIGHT: green | PREFLIGHT: RED; exits non-zero on red.
 set -uo pipefail
 
@@ -38,22 +40,34 @@ warm_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 
 all_tree=0
 master=0
-for arg in "$@"; do
-  case "$arg" in
-    --tree) all_tree=1 ;;
-    --master) master=1 ;;
+base_arg=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tree) all_tree=1; shift ;;
+    --master) master=1; shift ;;
+    --base)
+      [ $# -ge 2 ] || { echo 'missing --base value' >&2; exit 2; }
+      base_arg=$2; shift 2 ;;
+    --base=*)
+      base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
-      echo "unknown argument: $arg" >&2
+      echo "unknown argument: $1" >&2
       exit 2
       ;;
   esac
 done
 
-if git rev-parse --verify --quiet origin/develop >/dev/null; then
+if [ -n "$base_arg" ]; then
+  git rev-parse --verify --quiet "$base_arg^{commit}" >/dev/null || {
+    echo "unknown base ref: $base_arg" >&2
+    exit 2
+  }
+  base=$base_arg
+elif git rev-parse --verify --quiet origin/develop >/dev/null; then
   base=origin/develop
 else
   base=origin/master
