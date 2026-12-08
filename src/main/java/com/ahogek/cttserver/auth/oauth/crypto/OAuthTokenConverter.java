@@ -27,10 +27,10 @@ public class OAuthTokenConverter implements AttributeConverter<String, String> {
 
     private static final Logger log = LoggerFactory.getLogger(OAuthTokenConverter.class);
 
-    private OAuthTokenEncryptor encryptor;
+    @Nullable private OAuthTokenEncryptor encryptor;
 
-    @Autowired
-    public void setEncryptor(OAuthTokenEncryptor encryptor) {
+    @Autowired(required = false)
+    public void setEncryptor(@Nullable OAuthTokenEncryptor encryptor) {
         this.encryptor = encryptor;
     }
 
