@@ -59,13 +59,7 @@ version=${pgdata#/var/lib/postgresql/}
 version=${version%%/*}
 conf_dir="/etc/postgresql/$version/main/conf.d"
 install -d -o root -g root -m 0755 "$conf_dir"
-cat >"$conf_dir/99-pgbackrest.conf" <<'EOF'
-# pgBackRest WAL archiving (P4.1). This file is installed by deploy/backup/install.sh.
-wal_level = replica
-archive_mode = on
-archive_command = '/usr/local/bin/pgbackrest-archive-push %p'
-archive_timeout = 60
-EOF
+pgbackrest_render_postgres_config >"$conf_dir/99-pgbackrest.conf"
 chmod 0644 "$conf_dir/99-pgbackrest.conf"
 
 systemctl daemon-reload

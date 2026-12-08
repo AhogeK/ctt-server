@@ -75,11 +75,13 @@ if [ -x "$root/deploy/backup/bin/pgbackrest-archive-push" ]; then
 else
   fail_case 'archive wrapper is named pgbackrest-archive-push' 'missing executable'
 fi
-if grep -q "archive_command = '/usr/local/bin/pgbackrest-archive-push %p'" \
-    "$root/deploy/backup/install.sh"; then
-  pass
+if command -v pgbackrest_render_postgres_config >/dev/null 2>&1; then
+  postgres_config=$(pgbackrest_render_postgres_config)
+  assert_eq 'installed archive_command contains pgbackrest' \
+    "archive_command = '/usr/local/bin/pgbackrest-archive-push %p'" \
+    "$(printf '%s\n' "$postgres_config" | grep '^archive_command')"
 else
-  fail_case 'installed archive_command contains pgbackrest' 'wrapper path missing'
+  fail_case 'the PostgreSQL archive config renderer exists' 'missing function'
 fi
 
 mkdir -p "$fixture/bin"

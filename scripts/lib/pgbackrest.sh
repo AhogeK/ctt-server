@@ -42,3 +42,13 @@ pgbackrest_render_cipher_config() {
 
   printf '[global]\nrepo1-cipher-pass=%s\n' "$pass"
 }
+
+pgbackrest_render_postgres_config() {
+  cat <<'EOF'
+# pgBackRest WAL archiving (P4.1). This file is installed by deploy/backup/install.sh.
+wal_level = replica
+archive_mode = on
+archive_command = '/usr/local/bin/pgbackrest-archive-push %p'
+archive_timeout = 60
+EOF
+}
