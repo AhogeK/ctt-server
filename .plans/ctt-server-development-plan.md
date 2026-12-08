@@ -27,7 +27,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.8 已交付（P2.3 同时承运流水线失败通知，P3.4 为蓝绿切换与回滚，P3.5 为迁移兼容与共存演练，P3.6 为 staging 预演栈，P3.7 为质量门接线，P3.8 为生产首发与回滚）；P3.9–P3.10 未开工；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-07 生产首发两次 Jenkins 发布（blue 首发、green 同 digest 复验）与 `--rollback` 均通过；master 未随本轮改动 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 未开工，P3.11 为 180 天稳态定时复测；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-08 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；稳态规模拆到时间触发任务 P3.11 |
 
 ## 🗺️ 计划总览
 
@@ -75,14 +75,14 @@ left side
 *** 账号注销（硬删除 + 级联清理，v0.77.0）
 *** 两步验证 TOTP + 恢复码（v0.89.0 → v0.89.1）
 *** 通行密钥（v0.91.0：独立登录 + 作为第二步）
-** 运维与可观测性 🚧 P0–P3.8 已交付，P3.9–P3.10 未开工
+** 运维与可观测性 🚧 P0–P3.9 已交付，P3.10 未开工，P3.11 定时复测
 *** 基础设施与收口 ✅（P0.0–P0.17：本地全栈、隧道、端口、SSH 与日志、prod 脱敏、密钥通道、审计最小化与保留）
 *** 指标、追踪与日志维度 ✅（P1.1–P1.5）
 *** 告警、面板与值班 ✅（P2.1–P2.3）
 *** CI 与签名发布 ✅（P3.1 九道门、P3.2 keyless 签 digest）
 *** 蓝绿切换与回滚 ✅（P3.4：上游文件 + reload + 观察窗 + 一键回滚）
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
-*** 发布链余项 🚧（P3.9 审计实测 / P3.10 依赖自动升级；P3.8 生产首发与回滚已于 2026-12-07 完成）
+*** 发布链余项 🚧（P3.10 依赖自动升级；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
 *** 备份、恢复演练与密钥轮换 ⬜（P4.1–P4.5）
 *** 压测与故障演练 ⬜（P5.1–P5.3）
 *** Runbook 与对外接入 ⬜（P6–P7）
@@ -2235,7 +2235,7 @@ flowchart TB
     C -->|"127.0.0.1:18080"| E["edge 容器（Caddy）<br/>蓝绿上游切换"]
     E -->|"18081"| B["app-blue"]
     E -->|"18082"| G["app-green"]
-    B -->|"127.0.0.1:5432"| PG[("PostgreSQL 18.6<br/>ctt_server_prod")]
+    B -->|"127.0.0.1:5432"| PG[("PostgreSQL 19.0<br/>ctt_server_prod")]
     G -->|"127.0.0.1:5432"| PG
     B -->|"127.0.0.1:6379"| RD[("Redis 8.10.3<br/>db 2")]
     G -->|"127.0.0.1:6379"| RD
@@ -2330,7 +2330,7 @@ sequenceDiagram
 | 全局限流 | `ctt.security.rate-limit.global-max-requests-per-second: 200` |
 | 邮件投递 | outbox `poll-interval-ms: 10000`、`batch-size: 100`、`zombie-timeout-seconds: 600` |
 | 代理信任 | `ctt.security.trusted-proxy-addresses` 目前为空；生产须含应用看到的直接上游（edge 用 host 网络时为 `127.0.0.1`）。名单**只支持精确地址，无 CIDR**；多一跳就少一层可信 |
-| 数据版本 | PostgreSQL 18.6、Redis 8.10.3（宿主机原生） |
+| 数据版本 | PostgreSQL 19.0（2026-12-08 两库实测）、Redis 8.10.3（宿主机原生） |
 | 对外域名 | `ctt.ahogek.com` → 接入机公网地址（阿里云 DNS，NS=`*.alidns.com`，TTL 600；真实地址见私密运维记录）。实测：`ctt` 为 NXDOMAIN，顶点域无 MX/SPF/DMARC ⇒ 新增记录不与现有邮件冲突；证书由接入机 certbot 签发 |
 | 公开路径 | **保留上下文路径**：`https://ctt.ahogek.com/ctt-server/...`，nginx `proxy_pass` 不带 URI（不做前缀重写） |
 | 邮件变量 | `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` / `MAIL_SMTP_USERNAME` / `MAIL_SMTP_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME`；生产另需 `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true` 与 TLS 开关 |
@@ -2423,7 +2423,7 @@ sequenceDiagram
 | P2.2 ✅ | Grafana 面板 as code（同步、限流、依赖、派生数据、隧道健康）：面板 JSON 与 provisioning 进仓库，`deploy/observability/grafana/` 整目录挂载；每个面板读的指标与 P2.1 规则同源（RED 三率、Hikari 池、outbox 年龄与分状态积压、排行榜深度、审计 WRITTEN/DROPPED、`probe_success` 与证书剩余天数、宿主磁盘与内存），并在图上画出契约线（p95 300ms、5xx 0.5%、outbox 60s） | 面板与规则用同一条表达式，同刻取值逐项一致；Grafana 旧卷与新 datasource 规格冲突会崩溃，处置是删卷；host 网络下验证只能走 `docker exec`。 | 中 |
 | P2.3 ✅ | 值班路径：Alertmanager 接收方与分组/抑制规则落地；按 P2.1 的规则逐条定级，静默流程与升级路径写进 `docs/observability.md` 与 runbook（P6.1）。**通道用 Telegram，走 Alertmanager 原生 `telegram_configs`**（原计划的邮件 + webhook）：邮件额度小、投递失败等于静默丢页，而操作者重度使用 Telegram；自己写转发器曾被判定为必须，深研后推翻——原生的 `<telegram_config>` 自 v0.24.0 起存在（部署机 0.35.0 已在用），支持 `send_resolved`、`bot_token_file`/`chat_id_file`、`message_thread_id`、`parse_mode` 与自动重试，第三方镜像则全部弃维护。因此不引入任何新增依赖，并新增 `TelegramDeliveryFailing` 让「页没送到」本身成为告警。**同一条通道也承运流水线失败**：`.github/workflows/ci-notify.yml` 以 `workflow_run` 监听 `CI` 与 `Publish` 的 `completed`，只在 `conclusion == failure` 时发（消息含仓库、workflow、分支、提交短号、第几次尝试、失败 job 名与链接），凭证取仓库 secret `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`（值来自 SOPS，不进仓库），缺 secret 时打印一行退出 0，免得 fork 被永久打红；配套 `.github/scripts/wait-for-run.sh` 用 `gh run watch --exit-status` 阻塞到结束，并断言 `status=completed`、`conclusion=success`，把结论编码成一个退出码 | 先按任务做了邮件 + webhook，深研后确认 Alertmanager 自 v0.24.0 起内置 Telegram 支持，遂改原生 `telegram_configs` 并删掉自写 relay。抑制按 alertname 收窄——`host` 只有一个取值，按 severity 压会在整个事故期静音容量告警。真实通道 firing 40 秒到达，resolved 亦收到；流水线通知端到端已证（2026-11-16：`ci-notify.yml` 随 release/v0.113.0 进 `master`，探针分支 `test/ci-notification` 上故意未格式化的提交让 `Check formatting` 失败 ⇒ 通知运行 `43826795430` `completed/success`，日志末行 `Notified about CI on test/ci-notification (workflow_dispatch).`，消息到达手机；`CI`/`Publish` 成功时该 workflow 为 `skipped`，不刷屏）；`wait-for-run.sh 43803384086` → `completed/success`、`VERDICT: green`、exit 0，堵住「`--exit-status \| tail` 的退出码属于 `tail`」与「按日志最后几步的 ✓ 下结论」这两个真实误判 | 低 |
 
-##### P3 发布链（P3.1–P3.10）
+##### P3 发布链（P3.1–P3.11）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
@@ -2435,8 +2435,9 @@ sequenceDiagram
 | P3.6 ✅ | staging 预演（已交付）：脚本与 Caddyfile 上移复用——`deploy/lib/{release,switch-colour,stage-jar}.sh` 栈无关、`deploy/edge/Caddyfile` 参数化（`{$CADDY_ADMIN}` / `{$CADDY_SITE}`），两栈只差一份 `stack.env`；staging 栈 = `docker-compose.staging.yaml`（`name: ctt-staging`、容器 `ctt-stg-*`、库 `ctt_server_staging`、secrets `run-staging/`、`ddl-auto: validate`）+ 独立端口（edge `28080`、两色 `28081`/`8181` 与 `28082`/`8182`、Caddy admin `2029`、Prometheus `9190`、blackbox `9215`、postgres `25432`、redis `26379`、mailpit `2025`/`9025`）+ `{up,down,backup,restore-drill,rehearse}.sh`；`release.sh` 新增 `--no-jar` | `./deploy/local/on-engine.sh ./deploy/staging/rehearse.sh` → `STAGING: green (release blue → green, rollback → blue, restore; no breach in either window)`，145.81 s；恢复演练 `RESTORE: green (20261105120000, marker … survived, blue serving)`，`DROP SCHEMA` 级联 22 个对象后标记行、Flyway 历史与整栈都恢复。踩坑：引擎容器内没有 JDK（故 `--no-jar`）；刚重启、未接流量的颜色在 Prometheus 里**没有 `http_server_requests` 序列**（Micrometer 首次请求才注册计时器），窗口据此拒绝判绿 ⇒ 切换前先给它一次请求 | 中 |
 | P3.7 ✅ | **质量门接线与测试可终止性**：`jacocoTestCoverageVerification`（指令 80% / 分支 70%）此前只被声明、无人依赖——CI 靠命令行点名才生效，本地 `./gradlew check` 从不执行它；现 `dependsOn(tasks.test)` 并挂进 `check`，本地与流水线同一判据。`Test` 加任务级 20 分钟超时与 JUnit 每用例 5 分钟默认超时，悬停用例自己失败而不是耗满 runner；`gradle/verification-metadata.xml`（578 组件 sha256）由 `--write-verification-metadata` 生成，离线解析即校验 | 阈值临时提到 0.99 时 `jacocoTestCoverageVerification` 报 `Rule violated for bundle ctt-server: instructions covered ratio is 0.94, but expected minimum is 0.99` 并 `BUILD FAILED`（exit 1），恢复 0.80 后转绿；实测指令 94.78% / 分支 83.41%；`./gradlew check --offline` 3m28s 通过且校验和全部命中；`ci.yml` 删掉手工点名的注释与参数 | 中 |
 | P3.8 ✅ | **首次生产发布：按 digest 的蓝绿发布与回滚**：机制交付完成——`deploy/prod/`（overlay、两色 8090/8081 与 8093/8082、edge、上游变体、`stack.env`、`prod.env.example`、README）、`release.sh` 的 `--next`/`--image`/`--first-release` 与 digest 断言、Jenkinsfile 从单容器改为「验签 → 选空闲色 → `release.sh --image` → 打印回滚命令」。2026-12-07 新增 host-network helper 修复：正式 job `ctt-server-prod` 的 Data plane / Deploy / Report 在单个命名 helper 内运行，`--network host`、`--volumes-from jenkins-blueocean`、Docker socket group、loopback env、`/dev/tcp` 探针、仓库/Docker config/密钥/上游断言、`post always` 清理；修正 Data plane 过早断言 `image-ref` 与 Report 未传播 `switch-colour.sh` 失败。见「生产两色与 digest 发布」与 `.omp/notes/p3-8-host-helper/review.md`。 | 生产执行完成：首发 build #4 验签 digest `sha256:756e6415…414737d` 部署到 blue，`docker inspect` 与运行 digest 一致，edge 上游 `127.0.0.1:8090`，300 s / 29 个 p95 样本下 `probe_success=1`、5xx=0、p95≈8.2 ms；第二次 build #5 同 digest 部署 green，edge 上游 `127.0.0.1:8093`，300 s / 29 样本同样健康（p95≈8.3 ms）；`release.sh --rollback --observe 300` 切回 blue，300 s / 30 样本 `probe_success=1`、5xx=0、p95≈6.7 ms，`EXIT=0`，两色容器均 healthy 且运行同一 digest。回滚后复核 edge 上游 8090、public probe=1、5xx=0、p95≈5.5 ms。host-helper 本地 `host-network-helper: PASS`、`bash -n`、`git diff --check`、Groovy 括号 76/76、`PREFLIGHT: green`；develop PR #74 merge 后执行生产 | 中 |
-| P3.9 | **首次生产部署后的审计保留实测**（原 P3.8，依赖 P3.8 的首次部署）：生产表由首次 prod 启动（Flyway）建立并产生真实审计后，确认 `AUDIT_RETENTION_DAYS` 生效（默认 180 天），用 P0.16b 同一查询集复测行数/表与索引体积/保留扫描与删除计划，核对启动日志与每轮清理汇总日志（cutoff、删除行数、耗时，零删除轮次也有记录）；若删除的顺序扫描成为瓶颈再评估索引或分批策略（结构变更须新迁移） | prod `audit_logs` 存在且 180 天策略生效；复测快照与开发参考分开记录；180 天稳态规模有生产实测值；清理汇总日志可核对（含零删除轮次） | 中 |
+| P3.9 ✅ | **首次生产部署后的审计保留基线实测**：生产 Flyway 已建表，确认两色 `AUDIT_RETENTION_DAYS=180` 与启动策略日志；用 P0.16b 同一查询集只读复测生产行数/体积/索引/计划，并以同样查询集同版本重跑开发参考；生成一条最小真实审计行（`API_KEY_AUTH_FAILED`，无用户/邮箱/IP 外泄）；核对两色各 18 轮零删除 sweep 的 cutoff/删除数/耗时与零失败。**裁定（R10）**：原文「180 天稳态规模有生产实测值」依赖未来时间与真实过期行，按用户已授权的项目内决策拆为 P3.11；本行只收口今日可证的基线，不把未来判定写成已完成 | 生产 19 张表、`audit_logs` 1 行、总 139,264 B（heap 8,192 B、索引 122,880 B）、`old_rows_180d=0`；两色策略日志均为 `["180","1000"]`，sweep 删除数全 0、失败 0；开发参考 29,884 行 / 10,166,272 B，PG 19.0。生产近空表的 `Seq Scan` 不是瓶颈，180 天选行在开发库走 `idx_audit_logs_created_at`，未改索引/分批；180 天稳态与非零删除未由生产证明，已拆为 P3.11。记录 `.omp/acceptance/p3-9-production-audit-retention/verification.md` | 中 |
 | P3.10 | **依赖自动升级接入**：`renovate.json` 已在仓库（`baseBranches: ["develop"]`、容器镜像 / gradle+spring / actions 大版本三组、并发 3），但从未装 App，`gh pr list --search renovate` 只有自建 PR ⇒ 配置目前没有执行者。装上 Renovate App 即生效，无需改配置 | Renovate 开出第一张升级 PR 且其 CI 全绿 | 低 |
+| P3.11 ⬜ | **180 天审计稳态与非零删除复测**（时间触发，P3.9 的后续判定）：首次生产启动 2026-12-07 后满 180 天（2027-06-05 之后）且至少一条审计行已过期时，用 P3.9 同一查询集复测生产 `audit_logs` 行数/表与索引体积/保留扫描与删除计划，核对一次非零删除的 cutoff、删除前后行数、耗时与窗口内行保留；若顺序扫描成为瓶颈再评估索引或分批策略（结构变更须新迁移） | 生产稳态规模与真实删除均有实测记录；非零删除后窗口内行仍在；必要时有索引/分批决策，否则明确无瓶颈。未到触发日期不做，不把 P3.9 近空基线当成稳态 | 低 |
 
 ##### P4 备份与恢复（P4.1–P4.5）
 

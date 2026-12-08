@@ -171,7 +171,7 @@
 | 错误监控（Sentry 等） | 依赖与代码中无集成 | 未做 |
 | CI 流水线 | `.github/workflows/` 有 `ci.yml`（四个门 job：格式与测试、迁移兼容、SOPS 渲染、密钥与供应链）、`publish.yml`、`ci-notify.yml`、`installer-test.yml`；`master-protection` ruleset 已强制四项检查 | 已完成 |
 | 部署脚本配套 | 本地蓝绿（`deploy/lib/` + `deploy/local/stack.env`）、staging 预演栈（`deploy/staging/`，发布/回滚/恢复）、`deploy/secrets` 渲染、`deploy/edge` 两跳边缘、`Jenkinsfile`、生产蓝绿（`deploy/prod/`）均已落地并完成首发与回滚实测 | 已完成 |
-| 生产审计量级实测 | 计划阶段表 P3.9（P0.16b 已确认生产库为空；依赖首次生产部署与真实数据） | 待生产部署后复测 |
+| 生产审计量级实测 | P3.9 首次生产基线实测：生产 `audit_logs` 已建表、180 天策略生效、1 行 / 139,264 B、18 轮零删除 sweep；开发参考同版本复测 29,884 行 / 10,166,272 B | 基线已完成；180 天稳态与非零删除由 P3.11 在 2027-06-05 后复测 |
 
 旧 `progress.md` 中列出的「CodingSession 数据模型 / SyncCursor / SyncPullService / SyncPushService /
 ConflictResolver(LWW) / Redis ZSet 排行榜」**均已交付**（v0.45–v0.73），当时清单已过期；其原文在归档中保留。

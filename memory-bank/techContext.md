@@ -7,7 +7,7 @@
 | 语言 | Java 25 (Virtual Threads) |
 | 框架 | Spring Boot 4.1.2 |
 | 构建 | Gradle 9.9.1 + Kotlin DSL + Version Catalog |
-| 数据库 | PostgreSQL **18.6**（生产/开发库实测 `select version()`）；测试容器与 compose 一律用 `postgres:latest`（用户决策：镜像始终最新，含大版本）；Flyway 13.13.0 |
+| 数据库 | PostgreSQL **19.0**（生产/开发库 2026-12-08 实测 `select version()`；P0.16b 的 18.6 快照已过时）；测试容器与 compose 一律用 `postgres:latest`（用户决策：镜像始终最新，含大版本）；Flyway 13.13.0 |
 | 缓存 | Redis（测试容器 `redis:latest`） |
 | 安全 | Spring Security 7（随 Boot BOM）+ `spring-security-oauth2-jose` |
 | 两步验证 | `otp-java` 2.2.0（RFC 6238）+ `commons-codec` 1.23.0（Base32） |
