@@ -35,7 +35,9 @@ between the two documents.
 The Renovate App is installed on `AhogeK/ctt-server` only, with access scoped to
 that repository. It reads `.github/renovate.json` from the default branch
 (`master`); `baseBranchPatterns` sends its pull requests to `develop`, and
-`:dependencyDashboard` keeps a dependency dashboard issue in the repository.
+`:disableDependencyDashboard` overrides the dashboard enabled by
+`config:recommended`, so Renovate no longer maintains a dependency dashboard
+issue.
 
 Pull requests into `develop` intentionally have no CI: `ci.yml` triggers on
 pull requests targeting `master` and on pushes to `master`. CI evidence for a
