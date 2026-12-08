@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "extends": ["config:recommended", ":disableDependencyDashboard", ":semanticCommits"],
   "baseBranchPatterns": ["develop"],
   "semanticCommitType": "chore",
   "semanticCommitScope": "deps",
@@ -17,10 +17,23 @@
       "groupName": "gradle and spring"
     },
     {
+      "description": "springdoc 3.2.x moves swagger-core to Jackson 3; hold these upgrades until the application is migrated, without disturbing the gradle and spring group.",
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["/^org\\.springdoc:/"],
+      "allowedVersions": "<3.2.0"
+    },
+    {
       "description": "Actions are pinned by major tag, so a major bump is the only interesting one.",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["major"],
       "groupName": "github actions majors"
+    },
+    {
+      "description": "Actions major upgrades change cosign flags, installer major, and the Ubuntu runner/ruleset contract; hold them until deliberately validated, while keeping patch/minor backports available.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["sigstore/cosign", "sigstore/cosign-installer", "ubuntu"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ],
   "ignorePaths": ["**/build/**", ".agents/**"]
