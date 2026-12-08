@@ -221,3 +221,38 @@ groups:
             Alertmanager gave up on notifications in the last 10 minutes. Check
             the bot credential and the chat id, then read the delivery error in
             the Alertmanager log; see docs/observability.md#telegram-delivery.
+
+  - name: ctt-server-backup
+    rules:
+      # Weekly full backups: a full older than eight days means at least one
+      # scheduled full was missed or the repo stopped recording successful
+      # backups. Count retention keeps three fulls, so this is a hard signal
+      # rather than a capacity estimate.
+      - alert: PgBackRestFullStale
+        expr: ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"} > 8 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The newest pgBackRest full backup is over eight days old
+          description: >-
+            The newest successful full backup is {{ $value | humanizeDuration }}
+            old. A weekly full should have run by now; read the pgBackRest log
+            and run `pgbackrest check` before the remaining fulls age out. See
+            docs/observability.md#alerting.
+
+      # check.sh writes status 0 even when the check fails; a stanza that is
+      # silently broken is otherwise indistinguishable from one that has not
+      # published a metric yet. The metric is present because the check timer
+      # publishes it on both outcomes.
+      - alert: PgBackRestCheckFailing
+        expr: ctt_pgbackrest_status{stanza="ctt-prod"} == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: pgBackRest check is failing
+          description: >-
+            The last pgBackRest check did not pass. WAL archiving or the
+            repository is broken; fix it before the next release. See
+            docs/ops-runbook.md#backups-and-restore.

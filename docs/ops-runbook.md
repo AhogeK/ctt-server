@@ -66,6 +66,8 @@ is never notified — it only shows up in the [dashboards](observability.md#dash
 | `AuditWritesLost` | application log around the `AuditLogWriter` failure; database health | rows are lost, not queued: capture the log excerpt, treat as a security-evidence incident |
 | `LeaderboardRecomputeStalled` | recompute queue depth and the recompute worker log | informational: derived data is stale, nothing user-facing is lost; fix during working hours |
 | `TelegramDeliveryFailing` | `docker logs ctt-alertmanager 2>&1 \| grep -i telegram`, then `/api/v2/status` for the loaded receiver and the two credential files under `deploy/secrets/run/` | the page did not arrive: fix the credential or the chat id, then send a `PathCheck` alert; a failed page is an outage of the paging path itself |
+| `PgBackRestFullStale` | `pgbackrest info --output=json` plus `/var/log/pgbackrest`; compare the newest full timestamp with the weekly timer | a full was missed or failed: fix the timer/repository, then run a full backup and verify before expiry |
+| `PgBackRestCheckFailing` | the check service log, `pgbackrest check` output, archive command permissions and `/var/log/pgbackrest` | WAL is not reaching the repository: restore archiving before the next release, and treat the last good backup as the current recovery point |
 
 ### Silencing
 
@@ -190,6 +192,39 @@ Redis because they are host-networked (`DB_HOST` and `REDIS_HOST` stay at
 so a normal release starts from protected code. While a fix is still on
 develop, the trigger must set `RELEASE_REF=develop` explicitly; the master sync
 still needs its own authorization.
+
+
+## Backups and restore
+
+Production PostgreSQL is backed up by pgBackRest on the deployment host. The
+full procedure, retention rationale and file layout are in
+[Encrypted PostgreSQL Backups](pgbackrest.md). The short version under pressure
+is:
+
+```bash
+sudo -u postgres pgbackrest --stanza=ctt-prod --log-level-console=info check
+sudo -u postgres pgbackrest --stanza=ctt-prod verify --output=text
+sudo -u postgres pgbackrest --stanza=ctt-prod info
+```
+
+`check` forces a WAL switch and proves the archive command works; `verify`
+reads the repository; `info` shows the backups and their status. None of the
+three proves a restore. The restore drill writes to
+`/var/lib/postgresql/ctt-pgbackrest-drill-*`, starts on a separate port with
+`archive_mode=off`, prints the restored Flyway version, row counts and public
+table count, then stops. Production data is never restored over.
+
+`PgBackRestFullStale` means a weekly full was missed; read the pgBackRest log
+and `info` before the remaining fulls age out. `PgBackRestCheckFailing` means
+WAL archiving or the repository is broken: fix it before the next release,
+because a running application with no archived WAL has no recovery point. The
+check service publishes failure as `ctt_pgbackrest_status=0`, so the alert stays
+visible after the check process exits.
+
+The passphrase lives only in SOPS and the `0440` host include file. If it is
+lost, existing backups are unreadable; do not rotate it by editing the file in
+place. Render a new repository, prove a restore, and only then retire the old
+passphrase.
 
 
 ```bash
