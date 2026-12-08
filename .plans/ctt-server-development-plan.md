@@ -2443,7 +2443,7 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P4.1 | pgBackRest：每周全量 + 每日差异 + WAL 归档，保留 14 天，加密 | `pgbackrest check` 通过；任取时间点可恢复 | 高 |
+| P4.1 🚧 | **pgBackRest：每周全量 + 每日差异 + WAL 归档，保留 14 天，加密**：机制落地完成——`deploy/backup/`（非敏感 stanza 模板、archive wrapper、full/diff 编排、check、metrics、scratch restore drill、root-only installer、systemd 三个 service/timer）、`deploy/secrets/pgbackrest-cipher.sh` 与生产 SOPS 专用口令、`render.sh` 跳过该键、node_exporter textfile 挂载、两条告警（`PgBackRestFullStale` / `PgBackRestCheckFailing`）与 promtool 用例；双 agent 评审收敛后采用 `archive_timeout=60`、count 保留 3 个成功全量（周更约 21 天，覆盖 14 天要求且容忍一次失败）、`expire-auto=n`、verify 成功后才 expire、默认 WAL/diff 保留不手删，PITR 必须恢复到 scratch 集群而非只跑 `check`。复审七项已修：preflight 旗标与 pinned promtool digest、info/解析失败仍写红指标、空全量写 `+Inf`、scratch 路径 `..` 与 canonical 守卫、异常退出自动停 scratch 集群、口令暂存 mktemp、README 不冒称生产已验证；Renovate regex manager 负责 digest 更新 | 代码侧已验证：`scripts/tests/preflight-scope-test.sh` PASS、`scripts/tests/pgbackrest-test.sh` 27/0/0（含安装路径与全部复审回归）、`promtool check rules` 14 rules、`promtool test rules` SUCCESS、SOPS 键存在且通用 render 不产生第二份明文、通用 render 10 个容器 secret 正常；逻辑复审 APPROVE。生产执行仍未做，阻塞是需要用户执行的宿主 sudo 步骤：安装 pgBackRest、渲染 cipher include、安装配置/单元、一次 PostgreSQL 重启、`stanza-create`、`check`、首个 full、verify、启用 timer，以及一次真实 PITR scratch 演练；未做前不写 `pgbackrest check` 生产通过或恢复证明 | 高 |
 | P4.2 | 每周加密 `pg_dump` 复制到接入机（保留 4 份）；目标不可达时任务失败并告警 | 备份列表可见两份产物 | 中 |
 | P4.3 | 恢复演练脚本：临时库恢复 + `audit_logs`/`coding_sessions` 行数比对（差值必须 0）+ 记录模板 | 一次演练产出可归档记录 | 高 |
 | P4.4 | 密钥轮换：JWT/OAuth/TOTP 的轮换步骤与重叠窗口；旧密钥保留一个有效期 | 轮换期间无用户被登出 | 中 |
