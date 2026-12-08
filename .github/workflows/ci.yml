@@ -43,7 +43,7 @@ jobs:
   # its answer, so the decision lives in one place instead of three.
   changes:
     name: Classify the change
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.classify.outputs.code }}
@@ -98,7 +98,7 @@ jobs:
 
   quality:
     name: Format, tests and coverage
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     needs: changes
     # The job always runs even when the classifier fails, because a skipped
@@ -155,7 +155,7 @@ jobs:
   # previous release keeps working after the new one migrates the same database.
   migrations:
     name: Migration compatibility
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: changes
     # Same reason as the quality job: a skipped required check counts as
@@ -202,7 +202,7 @@ jobs:
 
   secrets:
     name: Render secrets with the CI age identity
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # A pull request from a fork runs without repository secrets, so this job
     # skips there. A skipped required check counts as passing, whereas a job
     # that runs and fails would make outside contributions unmergeable.
@@ -274,7 +274,7 @@ jobs:
 
   supply-chain:
     name: Secrets, vulnerabilities, SBOM and provenance
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     needs: changes
     # Same fail-closed rule as the quality job: breaking the classifier must not

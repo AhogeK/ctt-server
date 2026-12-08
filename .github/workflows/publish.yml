@@ -36,7 +36,7 @@ env:
 jobs:
   publish:
     name: Build, push and sign
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -104,9 +104,9 @@ jobs:
         id: reference
         run: echo "value=${IMAGE}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@v4.1.4
         with:
-          cosign-release: v2.6.0
+          cosign-release: v3.1.6
 
       # `--yes` skips the "this will be published to a transparency log" prompt,
       # which is meaningless in an unattended run. The signature lands in the
