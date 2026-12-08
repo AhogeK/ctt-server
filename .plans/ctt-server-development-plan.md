@@ -27,7 +27,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 进行中，P3.11 为 180 天稳态定时复测；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-08 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；稳态规模拆到时间触发任务 P3.11 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 ✅，P3.11 为 180 天稳态定时复测；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-08 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；稳态规模拆到时间触发任务 P3.11 |
 
 ## 🗺️ 计划总览
 
@@ -75,14 +75,14 @@ left side
 *** 账号注销（硬删除 + 级联清理，v0.77.0）
 *** 两步验证 TOTP + 恢复码（v0.89.0 → v0.89.1）
 *** 通行密钥（v0.91.0：独立登录 + 作为第二步）
-** 运维与可观测性 🚧 P0–P3.9 已交付，P3.10 进行中，P3.11 定时复测
+** 运维与可观测性 🚧 P0–P3.9 已交付，P3.10 ✅，P3.11 定时复测
 *** 基础设施与收口 ✅（P0.0–P0.17：本地全栈、隧道、端口、SSH 与日志、prod 脱敏、密钥通道、审计最小化与保留）
 *** 指标、追踪与日志维度 ✅（P1.1–P1.5）
 *** 告警、面板与值班 ✅（P2.1–P2.3）
 *** CI 与签名发布 ✅（P3.1 九道门、P3.2 keyless 签 digest）
 *** 蓝绿切换与回滚 ✅（P3.4：上游文件 + reload + 观察窗 + 一键回滚）
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
-*** 发布链余项 🚧（P3.10 依赖自动升级进行中；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
+*** 发布链余项 🚧（P3.10 依赖自动升级 ✅；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
 *** 备份、恢复演练与密钥轮换 ⬜（P4.1–P4.5）
 *** 压测与故障演练 ⬜（P5.1–P5.3）
 *** Runbook 与对外接入 ⬜（P6–P7）
@@ -2436,7 +2436,7 @@ sequenceDiagram
 | P3.7 ✅ | **质量门接线与测试可终止性**：`jacocoTestCoverageVerification`（指令 80% / 分支 70%）此前只被声明、无人依赖——CI 靠命令行点名才生效，本地 `./gradlew check` 从不执行它；现 `dependsOn(tasks.test)` 并挂进 `check`，本地与流水线同一判据。`Test` 加任务级 20 分钟超时与 JUnit 每用例 5 分钟默认超时，悬停用例自己失败而不是耗满 runner；`gradle/verification-metadata.xml`（578 组件 sha256）由 `--write-verification-metadata` 生成，离线解析即校验 | 阈值临时提到 0.99 时 `jacocoTestCoverageVerification` 报 `Rule violated for bundle ctt-server: instructions covered ratio is 0.94, but expected minimum is 0.99` 并 `BUILD FAILED`（exit 1），恢复 0.80 后转绿；实测指令 94.78% / 分支 83.41%；`./gradlew check --offline` 3m28s 通过且校验和全部命中；`ci.yml` 删掉手工点名的注释与参数 | 中 |
 | P3.8 ✅ | **首次生产发布：按 digest 的蓝绿发布与回滚**：机制交付完成——`deploy/prod/`（overlay、两色 8090/8081 与 8093/8082、edge、上游变体、`stack.env`、`prod.env.example`、README）、`release.sh` 的 `--next`/`--image`/`--first-release` 与 digest 断言、Jenkinsfile 从单容器改为「验签 → 选空闲色 → `release.sh --image` → 打印回滚命令」。2026-12-07 新增 host-network helper 修复：正式 job `ctt-server-prod` 的 Data plane / Deploy / Report 在单个命名 helper 内运行，`--network host`、`--volumes-from jenkins-blueocean`、Docker socket group、loopback env、`/dev/tcp` 探针、仓库/Docker config/密钥/上游断言、`post always` 清理；修正 Data plane 过早断言 `image-ref` 与 Report 未传播 `switch-colour.sh` 失败。见「生产两色与 digest 发布」与 `.omp/notes/p3-8-host-helper/review.md`。 | 生产执行完成：首发 build #4 验签 digest `sha256:756e6415…414737d` 部署到 blue，`docker inspect` 与运行 digest 一致，edge 上游 `127.0.0.1:8090`，300 s / 29 个 p95 样本下 `probe_success=1`、5xx=0、p95≈8.2 ms；第二次 build #5 同 digest 部署 green，edge 上游 `127.0.0.1:8093`，300 s / 29 样本同样健康（p95≈8.3 ms）；`release.sh --rollback --observe 300` 切回 blue，300 s / 30 样本 `probe_success=1`、5xx=0、p95≈6.7 ms，`EXIT=0`，两色容器均 healthy 且运行同一 digest。回滚后复核 edge 上游 8090、public probe=1、5xx=0、p95≈5.5 ms。host-helper 本地 `host-network-helper: PASS`、`bash -n`、`git diff --check`、Groovy 括号 76/76、`PREFLIGHT: green`；develop PR #74 merge 后执行生产 | 中 |
 | P3.9 ✅ | **首次生产部署后的审计保留基线实测**：生产 Flyway 已建表，确认两色 `AUDIT_RETENTION_DAYS=180` 与启动策略日志；用 P0.16b 同一查询集只读复测生产行数/体积/索引/计划，并以同样查询集同版本重跑开发参考；生成一条最小真实审计行（`API_KEY_AUTH_FAILED`，无用户/邮箱/IP 外泄）；核对两色各 18 轮零删除 sweep 的 cutoff/删除数/耗时与零失败。**裁定（R10）**：原文「180 天稳态规模有生产实测值」依赖未来时间与真实过期行，按用户已授权的项目内决策拆为 P3.11；本行只收口今日可证的基线，不把未来判定写成已完成 | 生产 19 张表、`audit_logs` 1 行、总 139,264 B（heap 8,192 B、索引 122,880 B）、`old_rows_180d=0`；两色策略日志均为 `["180","1000"]`，sweep 删除数全 0、失败 0；开发参考 29,884 行 / 10,166,272 B，PG 19.0。生产近空表的 `Seq Scan` 不是瓶颈，180 天选行在开发库走 `idx_audit_logs_created_at`，未改索引/分批；180 天稳态与非零删除未由生产证明，已拆为 P3.11。记录 `.omp/acceptance/p3-9-production-audit-retention/verification.md` | 中 |
-| P3.10 🚧 | **依赖自动升级接入**：Renovate App 已安装且仅授权 `AhogeK/ctt-server`（Mend 看板 https://developer.mend.io/github/AhogeK/ctt-server：Renovate Enabled / Community (Free) / v45.20.1 / 默认分支 master；权限为 Dependabot/admin/metadata/packages 只读 + checks/code/statuses/issues/pull requests/workflows 读写）；配置从 master 读取，废弃键 `baseBranches` 改为 `baseBranchPatterns`（值仍 `["develop"]`，三组 packageRules 与并发 3 不变），`:dependencyDashboard` 建依赖看板 issue | 首张 App 作者 PR #75 保持 OPEN 作为「第一张 PR」证据（`app/renovate`，`develop` ← `renovate/sigstore-cosign-2.x`，head `d188bf2e38d2d20e3405128d47d662c837ac27ba`，https://github.com/AhogeK/ctt-server/pull/75），按设计无 PR checks；已在该 head 手动 dispatch CI：run `48020380101`（判定待回传）。该 PR 故意不合并：它单方面把 workflow 的 cosign pin 升到 v2.6.6，而本地安装与文档锚点仍是 v2.6.0，未做跨版本验证；升版须另开覆盖全部锚点的变更。绿灯回传后本行转 ✅ 并写入判定；develop PR 不触发 CI，不以「PR CI 全绿」为据 | 低 |
+| P3.10 ✅ | **依赖自动升级接入**：Renovate App 已安装且仅授权 `AhogeK/ctt-server`（Mend 看板 https://developer.mend.io/github/AhogeK/ctt-server：Renovate Enabled / Community (Free) / v45.20.1 / 默认分支 master；权限为 Dependabot/admin/metadata/packages 只读 + checks/code/statuses/issues/pull requests/workflows 读写）；配置从 master 读取，废弃键 `baseBranches` 改为 `baseBranchPatterns`（值仍 `["develop"]`，三组 packageRules 与并发 3 不变），`:dependencyDashboard` 建依赖看板 issue | 首张 App 作者 PR #75 保持 OPEN 作为「第一张 PR」证据（`app/renovate`，`develop` ← `renovate/sigstore-cosign-2.x`，head `d188bf2e38d2d20e3405128d47d662c837ac27ba`，https://github.com/AhogeK/ctt-server/pull/75），按设计无 PR checks；该 head 的手动 `workflow_dispatch` run `48020380101` 已 completed/success，五个 job（Classify the change / Migration compatibility / Format/tests/coverage / Render secrets / Secrets/vulnerabilities/SBOM/provenance）全绿，证据 https://github.com/AhogeK/ctt-server/actions/runs/48020380101 。PR #75 故意不合并：它单方面把 workflow 的 cosign pin 升到 v2.6.6，而本地安装与文档锚点仍是 v2.6.0，未做跨版本验证；升版须另开覆盖全部锚点的变更。develop PR 不触发 CI，不以「PR CI 全绿」为据 | 低 |
 | P3.11 ⬜ | **180 天审计稳态与非零删除复测**（时间触发，P3.9 的后续判定）：首次生产启动 2026-12-07 后满 180 天（2027-06-05 之后）且至少一条审计行已过期时，用 P3.9 同一查询集复测生产 `audit_logs` 行数/表与索引体积/保留扫描与删除计划，核对一次非零删除的 cutoff、删除前后行数、耗时与窗口内行保留；若顺序扫描成为瓶颈再评估索引或分批策略（结构变更须新迁移） | 生产稳态规模与真实删除均有实测记录；非零删除后窗口内行仍在；必要时有索引/分批决策，否则明确无瓶颈。未到触发日期不做，不把 P3.9 近空基线当成稳态 | 低 |
 
 ##### P4 备份与恢复（P4.1–P4.5）
