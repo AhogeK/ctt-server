@@ -262,9 +262,11 @@ printf '%s\n' 'aB3+/secret='
 EOF
 chmod +x "$fixture/bin/sops"
 mkdir -p "$fixture/tmp"
+printf 'test-only age identity placeholder\n' >"$fixture/age-key.txt"
 
 if [ -x "$root/deploy/secrets/pgbackrest-cipher.sh" ]; then
   rendered_out=$(PATH="$fixture/bin:$PATH" TMPDIR="$fixture/tmp" \
+    SOPS_AGE_KEY_FILE="$fixture/age-key.txt" \
     "$root/deploy/secrets/pgbackrest-cipher.sh" 2>&1 || true)
   staged=$(printf '%s\n' "$rendered_out" | sed -n 's/^staged at //p' | awk '{print $1}')
   if [ -n "$staged" ] && [ -f "$staged" ]; then
@@ -440,6 +442,7 @@ fi
 
 # Cipher staging must use mktemp, not a predictable fixed path.
 rendered_out=$(PATH="$fixture/bin:$PATH" TMPDIR="$fixture/tmp" \
+  SOPS_AGE_KEY_FILE="$fixture/age-key.txt" \
   "$root/deploy/secrets/pgbackrest-cipher.sh" 2>&1 || true)
 staged=$(printf '%s\n' "$rendered_out" | sed -n 's/^staged at //p' | awk '{print $1}')
 case "$(basename "$staged")" in
@@ -511,7 +514,8 @@ case "$config" in
   /*) pass ;;
   *) fail_case 'pg_ctl receives an absolute scratch config path' "$config" ;;
 esac
-for setting in "data_directory = '/private/var/lib/postgresql/ctt-pgbackrest-drill-config'" \
+drill_config_dir=$(python3 -c 'import os; print(os.path.realpath("/var/lib/postgresql/ctt-pgbackrest-drill-config"))')
+for setting in "data_directory = '$drill_config_dir'" \
                "hba_file = '/etc/postgresql/19/main/pg_hba.conf'" \
                "ident_file = '/etc/postgresql/19/main/pg_ident.conf'" \
                'listen_addresses = '\''127.0.0.1'\''' \
