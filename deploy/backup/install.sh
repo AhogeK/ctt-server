@@ -47,7 +47,7 @@ install -o root -g postgres -m 0640 "$config_tmp" /etc/pgbackrest/pgbackrest.con
 rm -f "$config_tmp"
 trap - EXIT
 
-install -o root -g root -m 0755 "$script_dir/bin/command_rotate" /usr/local/bin/command_rotate
+install -o root -g root -m 0755 "$script_dir/bin/pgbackrest-archive-push" /usr/local/bin/pgbackrest-archive-push
 for name in backup check metrics restore-drill; do
   install -o root -g root -m 0755 "$script_dir/bin/$name.sh" "/usr/local/bin/ctt-pgbackrest-$name"
 done
@@ -63,7 +63,7 @@ cat >"$conf_dir/99-pgbackrest.conf" <<'EOF'
 # pgBackRest WAL archiving (P4.1). This file is installed by deploy/backup/install.sh.
 wal_level = replica
 archive_mode = on
-archive_command = '/usr/local/bin/command_rotate %p'
+archive_command = '/usr/local/bin/pgbackrest-archive-push %p'
 archive_timeout = 60
 EOF
 chmod 0644 "$conf_dir/99-pgbackrest.conf"

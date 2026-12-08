@@ -136,9 +136,9 @@ else
   # CI/Jenkins boundaries: the workflow trigger and the deploy ref are part of
   # the release contract, so a change to either must pass the same assertions.
   matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
-  # Backup scripts are operational code: a wrong archive wrapper or restore
-  # guard fails at 2 a.m. on the host, not in a Java test.
-  matches '^(deploy/backup/|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/pgbackrest\.sh$|scripts/tests/pgbackrest-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
+  # Operational scripts fail on the host, not in a Java test: backup guards and
+  # the tmux-based sudo bridge both need their shell behaviour tested.
+  matches '^(deploy/backup/|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/pgbackrest\.sh$|scripts/remote-sudo\.sh$|scripts/tests/pgbackrest-test\.sh$|scripts/tests/remote-sudo-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
     backup_changed=1
 fi
 
@@ -211,6 +211,7 @@ else
 fi
 if [ "$backup_changed" -eq 1 ]; then
   run "pgbackrest scripts" ./scripts/tests/pgbackrest-test.sh
+  run "remote sudo" ./scripts/tests/remote-sudo-test.sh
   run "promtool rules" docker run --rm --entrypoint promtool \
     -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
     "$promtool_image" check rules /etc/prometheus/rules/alerts.yml

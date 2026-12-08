@@ -51,6 +51,7 @@ still move by hand.
 | Job | Gate | Red when |
 | --- | --- | --- |
 | `quality` | `./gradlew spotlessCheck` | formatting drifts (a one-line fix, so it fails first) |
+| `quality` | `./gradlew build jacocoTestReport jacocoTestCoverageVerification` | any test fails, or coverage drops below the thresholds in `build.gradle.kts` |
 | `quality` | `./scripts/tests/pgbackrest-test.sh` | an archive wrapper, restore guard, metrics failure path or installed script layout no longer behaves as documented |
 | `migrations` | `scripts/check-migrations.sh` | a migration renames or drops something the running version still reads, edits a migration `master` already applied, or a file name breaks the `V<timestamp>__<name>.sql` shape |
 | `migrations` | `scripts/tests/check-migrations-test.sh` | the static gate stops catching a shape it claims to: the regression test and the gate disagree |

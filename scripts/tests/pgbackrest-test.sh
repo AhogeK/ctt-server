@@ -67,6 +67,21 @@ fi
 
 # --- archive wrapper -------------------------------------------------------
 
+# pgBackRest refuses an archive_command that does not contain the literal
+# "pgbackrest", even when the command is a correct wrapper. The installed name
+# is part of the contract, not cosmetics.
+if [ -x "$root/deploy/backup/bin/pgbackrest-archive-push" ]; then
+  pass
+else
+  fail_case 'archive wrapper is named pgbackrest-archive-push' 'missing executable'
+fi
+if grep -q "archive_command = '/usr/local/bin/pgbackrest-archive-push %p'" \
+    "$root/deploy/backup/install.sh"; then
+  pass
+else
+  fail_case 'installed archive_command contains pgbackrest' 'wrapper path missing'
+fi
+
 mkdir -p "$fixture/bin"
 cat >"$fixture/bin/pgbackrest" <<'EOF'
 #!/bin/sh
@@ -75,16 +90,16 @@ exit "${PG_TEST_EXIT:-0}"
 EOF
 chmod +x "$fixture/bin/pgbackrest"
 
-if [ -x "$root/deploy/backup/bin/command_rotate" ]; then
+if [ -x "$root/deploy/backup/bin/pgbackrest-archive-push" ]; then
   PATH="$fixture/bin:$PATH" PG_TEST_ARGS="$fixture/args" \
-    "$root/deploy/backup/bin/command_rotate" /wal/segment >/dev/null 2>&1 || true
+    "$root/deploy/backup/bin/pgbackrest-archive-push" /wal/segment >/dev/null 2>&1 || true
   expected=$(printf '%s\n' '--stanza=ctt-prod' archive-push /wal/segment)
   actual=$(cat "$fixture/args" 2>/dev/null || true)
   assert_eq 'archive wrapper calls pgBackRest archive-push with the stanza' "$expected" "$actual"
 
   set +e
   PATH="$fixture/bin:$PATH" PG_TEST_EXIT=7 PG_TEST_ARGS="$fixture/args-fail" \
-    "$root/deploy/backup/bin/command_rotate" /wal/segment >/dev/null 2>&1
+    "$root/deploy/backup/bin/pgbackrest-archive-push" /wal/segment >/dev/null 2>&1
   status=$?
   set -e
   assert_eq 'archive wrapper preserves a failed archive exit code' 7 "$status"
@@ -93,6 +108,12 @@ else
 fi
 
 # --- backup flow -----------------------------------------------------------
+cat >"$fixture/bin/metrics-stub" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >"$METRICS_ARGS"
+exit 0
+EOF
+chmod +x "$fixture/bin/metrics-stub"
 
 cat >"$fixture/bin/pgbackrest-flow" <<'EOF'
 #!/bin/sh
@@ -105,27 +126,41 @@ EOF
 chmod +x "$fixture/bin/pgbackrest-flow"
 
 if [ -x "$root/deploy/backup/bin/backup.sh" ]; then
+  : >"$fixture/backup-metrics"
   PATH="$fixture/bin:$PATH" PG_TEST_LOG="$fixture/flow" \
+    METRICS_ARGS="$fixture/backup-metrics" \
     "$root/deploy/backup/bin/backup.sh" --type full --pgbackrest-bin pgbackrest-flow \
-    >/dev/null 2>&1 || true
+    --metrics-bin metrics-stub >/dev/null 2>&1 || true
   flow=$(cat "$fixture/flow" 2>/dev/null || true)
   case "$flow" in
     *'backup'*'verify'*'expire'*) pass ;;
     *) fail_case 'a successful full runs backup, verify, then expire' "$flow" ;;
   esac
+  if grep -F -- '--verify-status 1' "$fixture/backup-metrics" >/dev/null; then
+    pass
+  else
+    fail_case 'a successful backup publishes verify status 1' "$(cat "$fixture/backup-metrics")"
+  fi
 
   : >"$fixture/flow-fail"
+  : >"$fixture/backup-metrics-fail"
   set +e
   PATH="$fixture/bin:$PATH" PG_TEST_LOG="$fixture/flow-fail" PG_TEST_VERIFY_EXIT=3 \
+    METRICS_ARGS="$fixture/backup-metrics-fail" \
     "$root/deploy/backup/bin/backup.sh" --type full --pgbackrest-bin pgbackrest-flow \
-    >/dev/null 2>&1
+    --metrics-bin metrics-stub >/dev/null 2>&1
   status=$?
   set -e
-  assert_eq 'a failed verify makes the backup flow fail' 3 "$status"
+  assert_eq 'a failed verify makes the backup flow fail' 1 "$status"
   if grep -q expire "$fixture/flow-fail"; then
     fail_case 'a failed verify never expires old backups' 'expire ran'
   else
     pass
+  fi
+  if grep -F -- '--verify-status 0' "$fixture/backup-metrics-fail" >/dev/null; then
+    pass
+  else
+    fail_case 'a failed backup publishes verify status 0' "$(cat "$fixture/backup-metrics-fail")"
   fi
 else
   fail_case 'the backup flow script is executable' 'missing file'
@@ -174,6 +209,14 @@ if [ -x "$root/deploy/backup/bin/metrics.sh" ]; then
   case "$metrics" in
     *'ctt_pgbackrest_full_backup_age_seconds'*) pass ;;
     *) fail_case 'metrics contain full backup age' "$metrics" ;;
+  esac
+  PATH="$fixture/bin:$PATH" "$root/deploy/backup/bin/metrics.sh" \
+    --textfile-dir "$fixture/textfile" --pgbackrest-bin pgbackrest-info \
+    --verify-status 0 >/dev/null 2>&1 || true
+  verify_metrics=$(cat "$fixture/textfile/pgbackrest.prom" 2>/dev/null || true)
+  case "$verify_metrics" in
+    *'ctt_pgbackrest_verify_status{stanza="ctt-prod"} 0'*) pass ;;
+    *) fail_case 'a failed verify publishes status 0' "$verify_metrics" ;;
   esac
 else
   fail_case 'the metrics script is executable' 'missing file'
@@ -259,14 +302,15 @@ chmod +x "$installed_dir/pgbackrest"
 cp "$fixture/info.json" "$fixture/installed-info.json"
 
 : >"$fixture/installed-flow"
+: >"$fixture/installed-backup-metrics"
 PATH="$installed_dir:$PATH" PG_TEST_LOG="$fixture/installed-flow" \
-  "$installed_dir/ctt-pgbackrest-backup" --type full >/dev/null 2>&1 || true
+  METRICS_ARGS="$fixture/installed-backup-metrics" \
+  "$installed_dir/ctt-pgbackrest-backup" --type full --metrics-bin "$fixture/bin/metrics-stub" >/dev/null 2>&1 || true
 flow=$(cat "$fixture/installed-flow" 2>/dev/null || true)
 case "$flow" in
   *'backup'*'verify'*'expire'*) pass ;;
   *) fail_case 'the installed backup script runs outside the repository' "$flow" ;;
 esac
-
 : >"$fixture/installed-metrics"
 PATH="$installed_dir:$PATH" PG_TEST_INFO="$fixture/installed-info.json" \
   METRICS_ARGS="$fixture/installed-metrics" \
@@ -320,10 +364,22 @@ esac
 
 # A failed verification must still stop the scratch cluster.
 stub_dir="$fixture/stubs"
-mkdir -p "$stub_dir"
+early_bindir="$fixture/early-bindir"
+mkdir -p "$stub_dir" "$early_bindir"
 for tool in install chown; do
   printf '#!/bin/sh\nexit 0\n' >"$stub_dir/$tool"
   chmod +x "$stub_dir/$tool"
+done
+cat >"$stub_dir/pg_config" <<EOF
+#!/bin/sh
+case "\$1" in
+  --version) echo 'PostgreSQL 19.0 (test)' ;;
+  *) echo '$early_bindir' ;;
+esac
+EOF
+for tool in pg_ctl psql; do
+  printf '#!/bin/sh\nexit 0\n' >"$early_bindir/$tool"
+  chmod +x "$early_bindir/$tool"
 done
 cat >"$stub_dir/pgbackrest" <<'EOF'
 #!/bin/sh
@@ -332,12 +388,21 @@ EOF
 cat >"$stub_dir/runuser" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CTT_STUB_LOG"
+if [ -n "${CTT_PGCTL_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"$CTT_PGCTL_LOG"
+fi
+if [ -n "${CTT_CONFIG_COPY:-}" ]; then
+  config=$(printf '%s\n' "$*" | sed -n 's/.*-c config_file=\([^ ]*\).*/\1/p')
+  if [ -n "$config" ]; then
+    cp "$config" "$CTT_CONFIG_COPY" 2>/dev/null || true
+  fi
+fi
 case "$*" in
   *psql*) exit 1 ;;
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$stub_dir/pgbackrest" "$stub_dir/runuser"
+chmod +x "$stub_dir/pgbackrest" "$stub_dir/pg_config" "$stub_dir/runuser"
 : >"$fixture/scratch-log"
 PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/scratch-log" \
   "$root/deploy/backup/bin/restore-drill.sh" \
@@ -379,5 +444,183 @@ case "$(basename "$staged")" in
   pgbackrest-cipher.conf.??????) pass ;;
   *) fail_case 'cipher staging uses an unpredictable mktemp path' "$(basename "$staged")" ;;
 esac
+
+# PostgreSQL binaries are not on PATH on Ubuntu; restore must discover the
+# versioned bindir through pg_config and invoke pg_ctl by absolute path.
+pgbindir="$fixture/pgbindir"
+mkdir -p "$pgbindir"
+cat >"$stub_dir/pg_config" <<EOF
+#!/bin/sh
+case "\$1" in
+  --version) echo 'PostgreSQL 19.0 (test)' ;;
+  *) echo '$pgbindir' ;;
+esac
+EOF
+cat >"$pgbindir/pg_ctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CTT_PGCTL_LOG"
+EOF
+cat >"$pgbindir/psql" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CTT_PSQL_LOG"
+EOF
+chmod +x "$stub_dir/pg_config" "$pgbindir/pg_ctl" "$pgbindir/psql"
+: >"$fixture/pgctl-log"
+: >"$fixture/psql-log"
+PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/pgctl-path-log" \
+  CTT_INSTALL_LOG="$fixture/pgctl-install-log" \
+  CTT_PGCTL_LOG="$fixture/pgctl-log" CTT_PSQL_LOG="$fixture/psql-log" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-path \
+  --target '2026-12-08 12:00:00+08' --yes >/dev/null 2>&1 || true
+if grep -F "$pgbindir/pg_ctl" "$fixture/pgctl-log" >/dev/null &&
+   grep -F 'ctt-pgbackrest-drill-path' "$fixture/pgctl-log" >/dev/null &&
+   grep -F 'start' "$fixture/pgctl-log" >/dev/null; then
+  pass
+else
+  fail_case 'restore drill invokes pg_ctl by absolute path' "$(cat "$fixture/pgctl-log" 2>/dev/null)"
+fi
+
+# Debian keeps postgresql.conf outside PGDATA. The drill must write its own
+# config into the scratch socket directory instead of loading production paths.
+cat >"$pgbindir/pg_ctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CTT_PGCTL_LOG"
+for arg in "$@"; do
+  case "$arg" in
+    -c\ config_file=*)
+      config=${arg#-c config_file=}
+      config=${config%% *}
+      cp "$config" "$CTT_CONFIG_COPY" 2>/dev/null || true
+      ;;
+  esac
+done
+EOF
+: >"$fixture/pgctl-argv"
+PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/config-stub-log" \
+  CTT_INSTALL_LOG="$fixture/config-install-log" \
+  CTT_PGCTL_LOG="$fixture/pgctl-argv" CTT_PSQL_LOG="$fixture/config-psql-log" \
+  CTT_CONFIG_COPY="$fixture/scratch-postgresql.conf" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-config \
+  --target '2026-12-08 12:00:00+08' --yes >/dev/null 2>&1 || true
+config=$(sed -n 's/.*-c config_file=\([^ ]*\).*/\1/p' "$fixture/pgctl-argv" | head -1)
+case "$config" in
+  /*) pass ;;
+  *) fail_case 'pg_ctl receives an absolute scratch config path' "$config" ;;
+esac
+for setting in "data_directory = '/private/var/lib/postgresql/ctt-pgbackrest-drill-config'" \
+               "hba_file = '/etc/postgresql/19/main/pg_hba.conf'" \
+               "ident_file = '/etc/postgresql/19/main/pg_ident.conf'" \
+               'listen_addresses = '\''127.0.0.1'\''' \
+               'port = 55432' \
+               'unix_socket_directories =' \
+               'external_pid_file =' \
+               'ssl = off'; do
+  if grep -F "$setting" "$fixture/scratch-postgresql.conf" >/dev/null 2>&1; then
+    pass
+  else
+    fail_case "scratch config pins $setting" "$(cat "$fixture/scratch-postgresql.conf" 2>/dev/null)"
+  fi
+done
+
+# A time target is unusable when the archived WAL ends before it. LSN targets
+# address a real WAL record and must be accepted and forwarded verbatim.
+set +e
+PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/type-stub" \
+  CTT_INSTALL_LOG="$fixture/type-install" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-type \
+  --target-type xid --target '0/07000138' --yes >/dev/null 2>&1
+status=$?
+set -e
+case "$status" in
+  0) fail_case 'an unsupported target type is refused' 'it succeeded' ;;
+  127) fail_case 'an unsupported target type is refused' 'command not found' ;;
+  *) pass ;;
+esac
+
+: >"$fixture/lsn-log"
+cat >"$stub_dir/pgbackrest-lsn" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$PG_TEST_ARGS"
+exit 0
+EOF
+chmod +x "$stub_dir/pgbackrest-lsn"
+PATH="$stub_dir:$PATH" PG_TEST_ARGS="$fixture/lsn-log" \
+  CTT_STUB_LOG="$fixture/lsn-stub" \
+  CTT_INSTALL_LOG="$fixture/lsn-install" \
+  CTT_PGCTL_LOG="$fixture/lsn-pgctl" CTT_PSQL_LOG="$fixture/lsn-psql" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-lsn \
+  --pgbackrest-bin pgbackrest-lsn \
+  --target-type lsn --target '0/07000138' --yes >/dev/null 2>&1 || true
+if grep -F -- '--type=lsn' "$fixture/lsn-log" >/dev/null &&
+   grep -F -- '--target=0/07000138' "$fixture/lsn-log" >/dev/null; then
+  pass
+else
+  fail_case 'an LSN target is forwarded to pgBackRest' "$(cat "$fixture/lsn-log" 2>/dev/null)"
+fi
+cat >"$fixture/expected-tables" <<'EOF'
+audit_logs
+users
+EOF
+cat >"$fixture/verify-values" <<'EOF'
+flyway=20261105120000
+audit_logs=1
+coding_sessions=0
+tables=2
+table=audit_logs
+table=users
+EOF
+cat >"$stub_dir/runuser-verify" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CTT_STUB_LOG"
+case "$*" in
+  *psql*) cat "$CTT_VERIFY_VALUES" ;;
+esac
+exit 0
+EOF
+cat >"$stub_dir/verify-runuser" <<EOF
+#!/bin/sh
+exec '$stub_dir/runuser-verify' "\$@"
+EOF
+chmod +x "$stub_dir/runuser-verify" "$stub_dir/verify-runuser"
+cp "$stub_dir/runuser" "$fixture/runuser-normal"
+cp "$stub_dir/verify-runuser" "$stub_dir/runuser"
+chmod +x "$stub_dir/runuser"
+: >"$fixture/verify-stub"
+PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/verify-stub" \
+  CTT_INSTALL_LOG="$fixture/verify-install" \
+  CTT_PGCTL_LOG="$fixture/verify-pgctl" CTT_PSQL_LOG="$fixture/verify-psql" \
+  CTT_VERIFY_VALUES="$fixture/verify-values" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-verify \
+  --target-type lsn --target '0/07000138' --yes \
+  --expect-flyway 20261105120000 --expect-audit-rows 1 \
+  --expect-session-rows 0 --expect-tables 2 \
+  --expect-table-list "$fixture/expected-tables" >/dev/null 2>&1
+status=$?
+assert_eq 'matching restore expectations pass' 0 "$status"
+
+sed 's/^audit_logs=1$/audit_logs=7/' "$fixture/verify-values" >"$fixture/verify-wrong"
+set +e
+PATH="$stub_dir:$PATH" CTT_STUB_LOG="$fixture/verify-stub" \
+  CTT_INSTALL_LOG="$fixture/verify-install" \
+  CTT_PGCTL_LOG="$fixture/verify-pgctl" CTT_PSQL_LOG="$fixture/verify-psql" \
+  CTT_VERIFY_VALUES="$fixture/verify-wrong" \
+  "$root/deploy/backup/bin/restore-drill.sh" \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-mismatch \
+  --target-type lsn --target '0/07000138' --yes \
+  --expect-audit-rows 1 >/dev/null 2>&1
+status=$?
+set -e
+case "$status" in
+  0) fail_case 'a mismatched audit row count fails the drill' 'it succeeded' ;;
+  127) fail_case 'a mismatched audit row count fails the drill' 'command not found' ;;
+  *) pass ;;
+esac
+cp "$fixture/runuser-normal" "$stub_dir/runuser"
+chmod +x "$stub_dir/runuser"
 printf '\n%d checks, %d failure(s)\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]
