@@ -36,6 +36,7 @@
 - worktree 是有生命周期的任务资源，不是常驻环境：目录固定为 `.worktrees/<kebab-purpose>/`，按任务或产物命名，不按 agent 名命名；多个 agent 做同一任务且写集不重叠时可共享该目录，必须由主 agent 在派发时声明共享职责和写边界。需要隔离写冲突时再派生 `.worktrees/<kebab-purpose>-<role>/`，role 用 `impl` / `review` / `release` 等语义角色，不用随机 agent id。只在实际并行任务开始时创建，任务完成、失败或取消后立即 `git worktree remove` 并删除对应临时分支。不得为预览、待用或“以后可能用”预先创建；结束前用 `git worktree list` 复查，只允许存在当前仍在运行的任务目录。
 - **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
 
+- **master 同步节奏**：普通代码任务只走 develop PR/审查/合并，不逐个 PR master；master 在完整阶段（P0/P1/…）收口、安全或生产热修、或 develop 积压约 10 个非 AI 提交/一周时批量 cherry-pick 非 AI 提交。批量同步仍需独立 PR、CI 全绿与全部 run 验证；AI 内容永不进 master。避免每个小阶段都等 CI 导致开发阻塞。
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；master 合并后查该 merge commit 上全部 run。禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
 ## 3. 决策、边界与协作（R3/R7/R8/R28/R30/R32）
