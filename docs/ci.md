@@ -361,15 +361,11 @@ anything the mirror does not carry.
 always, the full suite when code changed, a cold resolve when the resolution
 wiring changed, the image when a build input changed, the migration gates when
 the schema or one of those gates changed, and — with `--master` — a refusal to
-carry AI-only paths into a branch bound for master. Normal feature branches are
-compared with `origin/develop`; a master-sync branch cut from `origin/master`
-must pass `--base origin/master`, otherwise the default range describes the
-develop/master divergence and falsely rejects AI paths that are not part of the
-sync. A version-only change to `gradle/libs.versions.toml` does not trigger
-resolution or the image build: the catalog is compared with `appVersion`
-removed. Independent gates start in parallel and all must pass before the
-single verdict, `PREFLIGHT: green` or `PREFLIGHT: RED`. The repository installs
-the script as the push gate:
+carry AI-only paths into a branch bound for master. A version-only change to
+`gradle/libs.versions.toml` does not trigger resolution or the image build: the
+catalog is compared with `appVersion` removed. Independent gates start in
+parallel and all must pass before the single verdict, `PREFLIGHT: green` or
+`PREFLIGHT: RED`. The repository installs the script as the push gate:
 
 The cold resolve exists because a warm `GRADLE_USER_HOME` answers from cached
 metadata: it cannot show a missing checksum entry or an unreachable source, and
