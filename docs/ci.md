@@ -51,7 +51,7 @@ still move by hand.
 | Job | Gate | Red when |
 | --- | --- | --- |
 | `quality` | `./gradlew spotlessCheck` | formatting drifts (a one-line fix, so it fails first) |
-| `quality` | `./gradlew build jacocoTestReport jacocoTestCoverageVerification` | any test fails, or coverage drops below the thresholds in `build.gradle.kts` |
+| `quality` | `./scripts/tests/pgbackrest-test.sh` | an archive wrapper, restore guard, metrics failure path or installed script layout no longer behaves as documented |
 | `migrations` | `scripts/check-migrations.sh` | a migration renames or drops something the running version still reads, edits a migration `master` already applied, or a file name breaks the `V<timestamp>__<name>.sql` shape |
 | `migrations` | `scripts/tests/check-migrations-test.sh` | the static gate stops catching a shape it claims to: the regression test and the gate disagree |
 | `migrations` | `scripts/migration-coexistence-drill.sh` (when the classifier flags a schema or gate change) | the previous release and the new build cannot both serve one database after the new migrations run |
@@ -360,9 +360,10 @@ anything the mirror does not carry.
 `scripts/preflight.sh` runs what CI runs, scoped to what changed: formatting
 always, the full suite when code changed, a cold resolve when the resolution
 wiring changed, the image when a build input changed, the migration gates when
-the schema or one of those gates changed, and — with `--master` — a refusal to
-carry AI-only paths into a branch bound for master. Normal feature branches are
-compared with `origin/develop`; a master-sync branch cut from `origin/master`
+the schema or one of those gates changed, the pgBackRest shell tests and pinned
+promtool rule checks when backup code or alert rules changed, and — with
+`--master` — a refusal to carry AI-only paths into a branch bound for master.
+Normal feature branches are compared with `origin/develop`; a master-sync branch cut from `origin/master`
 must pass `--base origin/master`, otherwise the default range describes the
 develop/master divergence and falsely rejects AI paths that are not part of the
 sync. A version-only change to `gradle/libs.versions.toml` does not trigger

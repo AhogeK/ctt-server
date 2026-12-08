@@ -1,0 +1,9 @@
+[Unit]
+Description=pgBackRest configuration and archive check for ctt-prod
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+ExecStart=/usr/local/bin/ctt-pgbackrest-check

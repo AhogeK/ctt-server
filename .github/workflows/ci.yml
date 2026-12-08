@@ -137,6 +137,12 @@ jobs:
           # `build` runs `check`, which now depends on the coverage verification.
           .github/scripts/gradle-retry.sh build jacocoTestReport
 
+
+      # Local-first operational code: the same test the host gate runs, so a
+      # wrong archive wrapper or restore guard cannot reach master untested.
+      - name: Check pgBackRest scripts
+        if: needs.changes.outputs.code == 'true'
+        run: ./scripts/tests/pgbackrest-test.sh
       - name: Publish test and coverage reports
         if: always() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v7

@@ -19,6 +19,7 @@ too); the version and its checksum come from the repository, not from a release 
 | `deploy/secrets/render.sh` | yes | decrypts one payload (`--env dev` by default, or `--env prod`) into `0440` files for the container secrets; it also writes `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` **empty** when the payload has no value yet, because a bind mount of a missing path becomes a directory and the container can only report a misleading read error |
 | `deploy/secrets/frp-token.sh` | yes | renders `FRP_TOKEN` to a `600` file, locally or over SSH |
 | `deploy/secrets/redis-exporter-passwords.sh` | yes | renders the JSON URI→password map the Redis exporter reads, locally or over SSH |
+| `deploy/secrets/pgbackrest-cipher.sh` | yes | renders `PGBACKREST_REPO1_CIPHER_PASS` from the production payload to a host-local pgBackRest include file, locally or over SSH |
 | `deploy/secrets/run/` | no (gitignored) | rendered files that Compose mounts |
 | `~/.config/sops/age/keys.txt` | **never** | age private key (mode `600`) |
 
@@ -32,6 +33,16 @@ infrastructure shared by every stack on that host and is stored once. The produc
 carries `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, the paging bot's credentials and its single
 destination chat; the development payload has neither, and the renderer writes both files empty there so
 the Alertmanager mounts stay valid.
+
+The production payload also carries `PGBACKREST_REPO1_CIPHER_PASS`, a dedicated
+high-entropy passphrase for the encrypted pgBackRest repository. It is not a
+container secret: `render.sh` skips it and
+`deploy/secrets/pgbackrest-cipher.sh` renders it directly to
+`/etc/pgbackrest/conf.d/90-cipher.conf` (mode `0440`, owner `root`, group
+`postgres`). That produces one readable copy instead of a second one under
+`deploy/secrets/run/`. The cipher must be in place before `stanza-create`;
+changing it afterwards makes existing backups unreadable. Rotation therefore
+requires a new verified repository before the old passphrase is retired.
 
 The production stack (`deploy/prod/`) adds two keys the production profile requires and the
 payload does not carry yet: `TOTP_ENCRYPTION_KEY` and `GITHUB_CLIENT_SECRET`. Until they are

@@ -1,0 +1,16 @@
+[global]
+repo1-path=/var/lib/pgbackrest
+repo1-cipher-type=aes-256-cbc
+repo1-retention-full-type=count
+repo1-retention-full=3
+expire-auto=n
+log-path=/var/log/pgbackrest
+start-fast=y
+
+[ctt-prod]
+pg1-path=<PGDATA>
+pg1-port=5432
+pg1-user=postgres
+
+[global:archive-push]
+compress-level=3

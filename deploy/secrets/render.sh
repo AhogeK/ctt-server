@@ -63,12 +63,12 @@ trap 'rm -rf "$tmp"' EXIT
 # instead of a parser traceback, and exits before touching the live set.
 sops --decrypt --output-type json "$enc" > "$tmp/secrets.json"
 mkdir -p "$tmp/rendered"
-# FRP_TOKEN is not a container secret: frp-token.sh renders it to a 600 file on
-# the tunnel hosts, so rendering it here would only widen who can read it.
-# The two lists below are named, not positional: one names the keys a dedicated
-# script owns, the other the files a container mounts and therefore must exist
-# even before the payload has a value.
-RENDER_ELSEWHERE="FRP_TOKEN" \
+# FRP_TOKEN and PGBACKREST_REPO1_CIPHER_PASS are not container secrets: their
+# dedicated scripts write one host file each, so rendering them here would only
+# create a second readable copy. The two lists below are named, not positional:
+# one names those keys, the other the files a container mounts and therefore
+# must exist even before the payload has a value.
+RENDER_ELSEWHERE="FRP_TOKEN,PGBACKREST_REPO1_CIPHER_PASS" \
 ALWAYS_RENDER="TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID" \
 python3 -c '
 import json, os, pathlib, sys

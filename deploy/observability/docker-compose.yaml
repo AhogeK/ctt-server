@@ -201,8 +201,13 @@ services:
     command:
       - --path.rootfs=/host
       - --web.listen-address=127.0.0.1:9100
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
     volumes:
       - /:/host:ro,rslave
+      # pgBackRest writes status and backup-age metrics here as postgres. The
+      # rootfs bind above is read-only, so the textfile directory needs its own
+      # read-only mount for node_exporter to see the files written on the host.
+      - /var/lib/node_exporter/textfile_collector:/var/lib/node_exporter/textfile_collector:ro
     mem_limit: 128m
     cpus: 0.3
 
