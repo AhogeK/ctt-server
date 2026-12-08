@@ -1,6 +1,6 @@
 [versions]
 
-appVersion = "0.121.12"
+appVersion = "0.121.13"
 
 springBoot = "4.1.2"
 springDependencyManagement = "1.1.7"
