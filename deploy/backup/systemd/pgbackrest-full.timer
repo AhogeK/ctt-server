@@ -1,0 +1,8 @@
+[Timer]
+OnCalendar=Sun 02:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=pgbackrest-full.service
+
+[Install]
+WantedBy=timers.target

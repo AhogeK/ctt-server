@@ -402,6 +402,8 @@ capacity pressure and a degraded-but-working feature are `warning`; derived data
 | `CertificateExpiring` | `warning` | `probe_ssl_earliest_cert_expiry` | < 14 days for 1h | a certificate approaches expiry while the site still works |
 | `HostDiskSpaceLow` | `warning` | `node_filesystem_avail_bytes` / `node_filesystem_size_bytes` | < 10% free for 10m | the deployment host runs out of disk |
 | `TelegramDeliveryFailing` | `critical` | `alertmanager_notifications_failed_total{integration="telegram"}` | any increase over 10m, sustained 5m | at least one delivery attempt was rejected — a wrong or missing bot token, a revoked chat, or the Bot API refusing the message. Alertmanager retries on its own, so a single rejection can still end up delivered; the counter counts attempts, not lost pages |
+| `PgBackRestFullStale` | `warning` | `ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"}` | > 8 days for 10m | a weekly full was missed or the repository stopped recording successful fulls |
+| `PgBackRestCheckFailing` | `critical` | `ctt_pgbackrest_status{stanza="ctt-prod"}` | `== 0` for 10m | the check wrapper failed; WAL archiving or the repository is broken. The status is published on failure too, so a broken check cannot leave the last green sample in place |
 
 Until the application is deployed (P3), the `ctt-server` job has no targets, so the application
 rules have no series and stay inactive rather than firing on missing data; the edge rules (public
@@ -429,6 +431,18 @@ docker run --rm --entrypoint promtool \
 curl -s -X POST http://127.0.0.1:9090/-/reload
 curl -s http://127.0.0.1:9090/api/v1/rules | jq '.data.groups[].rules | length'
 ```
+
+### Backup metrics
+
+pgBackRest publishes `ctt_pgbackrest_status`,
+`ctt_pgbackrest_full_backup_age_seconds` and
+`ctt_pgbackrest_last_backup_timestamp_seconds` as a node_exporter textfile
+target. The check service writes status on both success and failure; a failed
+check therefore turns the metric red instead of leaving the previous green
+sample in place. The observability stack mounts
+`/var/lib/node_exporter/textfile_collector` read-only for node_exporter and
+writes the file as `postgres`, mode `0644`. A new stanza name must be updated in
+the rules, their tests and these metric labels together.
 
 ### Who gets told
 

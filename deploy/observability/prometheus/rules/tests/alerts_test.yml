@@ -152,3 +152,50 @@ tests:
             exp_annotations:
               summary: A page failed to reach Telegram
               description: Alertmanager gave up on notifications in the last 10 minutes. Check the bot credential and the chat id, then read the delivery error in the Alertmanager log; see docs/observability.md#telegram-delivery.
+
+  # A fresh full is quiet; an eight-day threshold with a weekly schedule leaves
+  # a full day of slack for a delayed run.
+  - interval: 1m
+    input_series:
+      - series: ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"}
+        values: 3600+0x15
+      - series: ctt_pgbackrest_status{stanza="ctt-prod"}
+        values: 1+0x15
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PgBackRestFullStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PgBackRestCheckFailing
+        exp_alerts: []
+
+  # Two consecutive missed weekly fulls must page, and a failed check must not
+  # be masked by a stanza that still reports itself ok in `pgbackrest info`.
+  - interval: 1m
+    input_series:
+      - series: ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"}
+        values: 700000+0x15
+      - series: ctt_pgbackrest_status{stanza="ctt-prod"}
+        values: 0+0x15
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PgBackRestFullStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PgBackRestFullStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              stanza: ctt-prod
+            exp_annotations:
+              summary: The newest pgBackRest full backup is over eight days old
+              description: "The newest successful full backup is 8d 2h 26m 40s old. A weekly full should have run by now; read the pgBackRest log and run `pgbackrest check` before the remaining fulls age out. See docs/observability.md#alerting."
+      - eval_time: 12m
+        alertname: PgBackRestCheckFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              stanza: ctt-prod
+            exp_annotations:
+              summary: pgBackRest check is failing
+              description: "The last pgBackRest check did not pass. WAL archiving or the repository is broken; fix it before the next release. See docs/ops-runbook.md#backups-and-restore."
