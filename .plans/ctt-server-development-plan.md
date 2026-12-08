@@ -2800,7 +2800,7 @@ sequenceDiagram
 
 | 未升级 | 原因 |
 |---|---|
-| Spring Boot 4.1.2 | 4.2.0 只到 RC2，4.1.2 仍是最新稳定线 |
+| Spring Boot 4.1.2 | 2026-11-19 时 4.2.0 只到 RC2；2026-12-09 已 GA 并在 PR #91 升级，原判断已被后续事实取代 |
 | `junit-platform-launcher` 6.1.3 | 6.2.0-M1 属里程碑，不算稳定版 |
 | `guava` 33.8.0-jre | `webauthn-server-parent` 声明闭区间 `[24.1.1,34)`，再高直接解析失败（`strictly` 正是为此存在） |
 | `opentelemetry-exporter-otlp` 1.62.0 | 属 Boot BOM 管的同代际集合，单独抬高会让 tracing 构件跨代际；等 Boot 4.2 |

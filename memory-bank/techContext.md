@@ -5,8 +5,8 @@
 | 类别 | 技术 |
 |------|------|
 | 语言 | Java 25 (Virtual Threads) |
-| 框架 | Spring Boot 4.1.2 |
-| 构建 | Gradle 9.9.1 + Kotlin DSL + Version Catalog |
+| 框架 | Spring Boot 4.2.0 |
+| 构建 | Gradle 9.9.3 + Kotlin DSL + Version Catalog |
 | 数据库 | PostgreSQL **19.0**（生产/开发库 2026-12-08 实测 `select version()`；P0.16b 的 18.6 快照已过时）；测试容器与 compose 一律用 `postgres:latest`（用户决策：镜像始终最新，含大版本）；Flyway 13.13.0 |
 | 缓存 | Redis（测试容器 `redis:latest`） |
 | 安全 | Spring Security 7（随 Boot BOM）+ `spring-security-oauth2-jose` |
@@ -18,9 +18,9 @@
 | staging 预演 | 独立 Compose 项目 `ctt-staging`（容器 `ctt-stg-*`、库 `ctt_server_staging`、secrets `deploy/secrets/run-staging/`）；edge `:28080`、两色 `28081`/`8181` 与 `28082`/`8182`、Caddy admin `127.0.0.1:2029`、Prometheus `9190`、blackbox `9215`、postgres `25432`、redis `26379`、mailpit `2025`/`9025`；`deploy/staging/{up,down,backup,restore-drill,rehearse}.sh`，`rehearse.sh` 串起发布 + 回滚 + 恢复演练并打印 `STAGING: green` |
 | 生产发布（P3.8） | 独立 Compose 项目 `ctt-prod`（容器 `ctt-prod-app-blue` 8090/8081、`ctt-prod-app-green` 8093/8082、`ctt-prod-edge` 与 Caddy admin `127.0.0.1:2019`、站点 `:18080`）；数据面是宿主进程（PostgreSQL `ctt_server_prod` 与角色 `ctt_app`、Redis db2），overlay 不定义它们；部署事实（origins、GitHub client id、WebAuthn RP id、发件地址）在 `deploy/prod/prod.env`（gitignore），secrets 与观测栈共用 `deploy/secrets/run/`（一个宿主一份渲染产物）；发布走 `deploy/prod/release.sh --next --image <digest>`（空闲色由运行中的容器决定；什么都没在跑时加 `--first-release`，回滚 `--rollback`），脚本复用 `deploy/lib/` 并断言运行中容器正是该引用 |
 | 测试 | JUnit 6.1.3 + Testcontainers 2.0.5 |
-| 代码质量 | Spotless 插件 8.11.0（google-java-format 1.36.1）+ JaCoCo 0.8.16；`jacocoTestCoverageVerification`（指令 80% / 分支 70%）由 `check` 依赖，`Test` 有 20 分钟任务级与 5 分钟单用例超时；`gradle/verification-metadata.xml` 钉依赖 sha256 |
+| 代码质量 | Spotless 插件 8.12.0（google-java-format 1.36.1）+ JaCoCo 0.8.16；`jacocoTestCoverageVerification`（指令 80% / 分支 70%）由 `check` 依赖，`Test` 有 20 分钟任务级与 5 分钟单用例超时；`gradle/verification-metadata.xml` 钉依赖 sha256 |
 
-> **本表是快照，`gradle/libs.versions.toml` 才是版本的唯一来源** —— 改依赖时同步本表。核对基线：2026-11-26 / v0.121.1（依赖与**插件**类路径都从 Google 的 Maven Central 镜像解析——`gradle.properties` 的 `artifactMirrorUrl`，`settings.gradle.kts` 的 `dependencyResolutionManagement` 覆盖项目依赖、`pluginManagement` 覆盖构建脚本类路径，`gradlePluginPortal()` 退居第二；四个 Gradle marker POM 在 `gradle/verification-metadata.xml` 里各有门户与 Central 两个 sha256。`com.yubico:webauthn-server-parent` 声明的 `com.upokecenter:cbor:[4.5.1,5)` 与 `com.google.guava:guava:[24.1.1,34)` 这类**闭区间**会在 `build.gradle.kts` 里用 `strictly`（4.5.6 / 33.8.0-jre）钉住，理由见 `docs/ci.md` 的 “Where artifacts come from”）。
+> **本表是快照，`gradle/libs.versions.toml` 才是版本的唯一来源** —— 改依赖时同步本表。核对基线：2026-12-09 / v0.122.3（依赖与**插件**类路径都从 Google 的 Maven Central 镜像解析——`gradle.properties` 的 `artifactMirrorUrl`，`settings.gradle.kts` 的 `dependencyResolutionManagement` 覆盖项目依赖、`pluginManagement` 覆盖构建脚本类路径，`gradlePluginPortal()` 退居第二；四个 Gradle marker POM 在 `gradle/verification-metadata.xml` 里各有门户与 Central 两个 sha256。`com.yubico:webauthn-server-parent` 声明的 `com.upokecenter:cbor:[4.5.1,5)` 与 `com.google.guava:guava:[24.1.1,34)` 这类**闭区间**会在 `build.gradle.kts` 里用 `strictly`（4.5.6 / 33.8.0-jre）钉住，理由见 `docs/ci.md` 的 “Where artifacts come from”）。
 
 ## 架构
 
