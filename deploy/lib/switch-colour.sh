@@ -37,7 +37,10 @@ upstream_dir=$CTT_UPSTREAM_DIR
 active="$upstream_dir/active.caddy"
 edge_container=$CTT_EDGE_CONTAINER
 admin_host=$CTT_EDGE_ADMIN
-admin_url="http://$admin_host"
+admin_url="${CTT_EDGE_ADMIN_URL:-http://$admin_host}"
+edge_url="${CTT_EDGE_URL:-http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT}"
+app_host="${CTT_APP_HOST:-127.0.0.1}"
+
 read -r -a compose <<<"docker compose $CTT_COMPOSE_FILES"
 
 # What the edge is proxying to right now, read from its live configuration. An
@@ -75,7 +78,8 @@ current_colour() {
 
 wait_ready() {
   local management=$1 deadline=$((SECONDS + 120))
-  until curl -sf "http://127.0.0.1:$management/actuator/health/readiness" >/dev/null 2>&1; do
+  until curl -sf "http://$app_host:$management/actuator/health/readiness" >/dev/null 2>&1; do
+
     if [ "$SECONDS" -ge "$deadline" ]; then
       return 1
     fi
@@ -101,7 +105,8 @@ port="$(port_of "$colour")" || { echo "usage: $0 blue|green" >&2; exit 2; }
 management="$(management_of "$colour")"
 
 if ! wait_ready "$management"; then
-  echo "$colour is not ready on 127.0.0.1:$management; not switching" >&2
+  echo "$colour is not ready at http://$app_host:$management; not switching" >&2
+
   exit 1
 fi
 
@@ -116,8 +121,10 @@ mv -f "$active.new" "$active"
 if ! reload; then
   echo "the edge rejected the new configuration; it still serves $previous" >&2
   ln -sfn "$previous.caddy" "$active"
+  reload || { echo "the edge also rejected the previous configuration" >&2; exit 1; }
   exit 1
 fi
+
 
 held="$(running_upstream)"
 if [ -z "$held" ]; then
@@ -127,7 +134,8 @@ fi
 if [ "$held" != "127.0.0.1:$port" ]; then
   echo "reload accepted but the edge holds $held, expected 127.0.0.1:$port" >&2
   ln -sfn "$previous.caddy" "$active"
-  reload || true
+  reload || { echo "the edge rejected the previous configuration after a failed upstream check" >&2; exit 1; }
+
   exit 1
 fi
 # The configuration names the new colour; that is not the same as traffic
@@ -139,11 +147,14 @@ fi
 # answers 404 there and would report a healthy colour as unreachable.
 probe_path=/ctt-server/api/v1/config/public
 deadline=$((SECONDS + 15))
-while ! curl -sf -o /dev/null "http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT$probe_path"; do
+while ! curl -sf -o /dev/null "$edge_url$probe_path"; do
+
   if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "the edge holds 127.0.0.1:$port but $probe_path does not succeed through it; returning to $previous" >&2
+    echo "the edge holds 127.0.0.1:$port but $probe_path does not succeed through $edge_url; returning to $previous" >&2
+
     ln -sfn "$previous.caddy" "$active"
-    reload || true
+    reload || { echo "the edge rejected the previous configuration after a failed traffic probe" >&2; exit 1; }
+
     exit 1
   fi
   sleep 1

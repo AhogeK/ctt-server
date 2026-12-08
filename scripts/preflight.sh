@@ -22,9 +22,11 @@
 #                    were the ones that blocked a push for no reason.
 #   build inputs     docker build — Dockerfile, context, Gradle wiring
 #   --tree           run every step regardless of what the range touches
+#   --base <ref>     compare against this ref instead of origin/develop;
+#                    master-sync branches should use --base origin/master
 #   --master         also: the range must carry no AI-only paths
 #
-# Usage: scripts/preflight.sh [--tree] [--master]
+# Usage: scripts/preflight.sh [--tree] [--master] [--base <ref>]
 # Prints PREFLIGHT: green | PREFLIGHT: RED; exits non-zero on red.
 set -uo pipefail
 
@@ -38,22 +40,34 @@ warm_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 
 all_tree=0
 master=0
-for arg in "$@"; do
-  case "$arg" in
-    --tree) all_tree=1 ;;
-    --master) master=1 ;;
+base_arg=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tree) all_tree=1; shift ;;
+    --master) master=1; shift ;;
+    --base)
+      [ $# -ge 2 ] || { echo 'missing --base value' >&2; exit 2; }
+      base_arg=$2; shift 2 ;;
+    --base=*)
+      base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
-      echo "unknown argument: $arg" >&2
+      echo "unknown argument: $1" >&2
       exit 2
       ;;
   esac
 done
 
-if git rev-parse --verify --quiet origin/develop >/dev/null; then
+if [ -n "$base_arg" ]; then
+  git rev-parse --verify --quiet "$base_arg^{commit}" >/dev/null || {
+    echo "unknown base ref: $base_arg" >&2
+    exit 2
+  }
+  base=$base_arg
+elif git rev-parse --verify --quiet origin/develop >/dev/null; then
   base=origin/develop
 else
   base=origin/master
@@ -68,6 +82,21 @@ changed=$(
   } | sort -u
 )
 
+# A patch version bump changes a line inside gradle/, but neither dependency
+# resolution nor the image's dependency layer depends on that string. Compare
+# the catalog with appVersion removed so the expensive gates stay quiet for a
+# release-only bump.
+app_version_only_change() {
+  local old current
+  old=$(git show "$base:gradle/libs.versions.toml" 2>/dev/null | grep -v '^appVersion' || true)
+  current=$(grep -v '^appVersion' gradle/libs.versions.toml 2>/dev/null || true)
+  [ "$old" = "$current" ]
+}
+
+if [ "$all_tree" -eq 0 ] && printf '%s\n' "$changed" | grep -qx 'gradle/libs.versions.toml' && app_version_only_change; then
+  changed=$(printf '%s\n' "$changed" | grep -v '^gradle/libs.versions.toml$' || true)
+fi
+
 matches() {
   printf '%s\n' "$changed" | grep -Eq "$1"
 }
@@ -75,6 +104,7 @@ matches() {
 code_changed=0
 resolve_changed=0
 build_changed=0
+boundary_changed=0
 migrations_changed=0
 if [ "$all_tree" -eq 1 ]; then
   code_changed=1
@@ -98,6 +128,9 @@ else
   # so the drill runs for those too.
   matches '^(src/main/resources/db/migration/|scripts/check-migrations\.sh$|scripts/migration-coexistence-drill\.sh$|scripts/tests/check-migrations-test\.sh$|scripts/preflight\.sh$|\.github/workflows/ci\.yml$)' &&
     migrations_changed=1
+  # CI/Jenkins boundaries: the workflow trigger and the deploy ref are part of
+  # the release contract, so a change to either must pass the same assertions.
+  matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
 fi
 
 step=""
@@ -111,6 +144,31 @@ run() {
     echo "PREFLIGHT: RED ($step)" >&2
     exit 1
   fi
+}
+
+pids=()
+names=()
+
+run_parallel() {
+  local name=$1
+  shift
+  echo ""
+  echo "== $name (parallel)"
+  "$@" &
+  pids+=("$!")
+  names+=("$name")
+}
+
+wait_parallel() {
+  local i failed=0
+  for i in "${!pids[@]}"; do
+    if ! wait "${pids[$i]}"; then
+      echo ""
+      echo "PREFLIGHT: RED (${names[$i]})" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
 }
 
 # A branch bound for master may carry code and user-facing documentation, and
@@ -128,17 +186,23 @@ if [ "$master" -eq 1 ]; then
 fi
 
 run "format" ./gradlew -q spotlessCheck
+if [ "$boundary_changed" -eq 1 ]; then
+  run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh
+else
+  echo ""
+  echo "== ci boundary: skipped, the range touches no CI/Jenkins boundary"
+fi
 if [ "$migrations_changed" -eq 1 ]; then
-  run "migrations" ./scripts/check-migrations.sh
-  run "migration gate test" ./scripts/tests/check-migrations-test.sh
-  run "migration drill" ./scripts/migration-coexistence-drill.sh
+  run_parallel "migrations" ./scripts/check-migrations.sh
+  run_parallel "migration gate test" ./scripts/tests/check-migrations-test.sh
+  run_parallel "migration drill" ./scripts/migration-coexistence-drill.sh
 else
   echo ""
   echo "== migrations: skipped, the range touches no migration"
 fi
 
 if [ "$code_changed" -eq 1 ]; then
-  run "build and test" ./gradlew build
+  run_parallel "build and test" ./gradlew build
 else
   echo ""
   echo "== build and test: skipped, no code in the range"
@@ -155,35 +219,52 @@ cold_resolve() {
   fi
   # Resolution fails on a 429 or a reset as readily as on a real defect; the
   # retry script separates the two, so the gate does not cry wolf.
-  GRADLE_USER_HOME="$home" GRADLE_RETRY_LOG="$home/resolve.log" \
-    .github/scripts/gradle-retry.sh bootJar -x test --no-daemon -q
-  status=$?
+  if GRADLE_USER_HOME="$home" GRADLE_RETRY_LOG="$home/resolve.log" \
+      .github/scripts/gradle-retry.sh bootJar -x test --no-daemon -q; then
+    status=0
+  else
+    status=$?
+  fi
   rm -rf "$home"
-  return $status
+  return "$status"
+}
+
+image_build() {
+  local status
+  # The container build resolves from the same mirror gradle.properties names;
+  # a machine whose network cannot reach it can point both at another copy.
+  # The array is expanded behind `+` because bash 3.2 treats an empty one as
+  # unset, and macOS still ships that version.
+  local build_args=()
+  if [ -n "${ORG_GRADLE_PROJECT_artifactMirrorUrl:-}" ]; then
+    build_args+=(--build-arg "ARTIFACT_MIRROR_URL=$ORG_GRADLE_PROJECT_artifactMirrorUrl")
+  fi
+  if docker build --quiet ${build_args[@]+"${build_args[@]}"} -t ctt-preflight:local .; then
+    status=0
+  else
+    status=$?
+  fi
+  # The image is a means to an end; leaving it behind would be a leak of its own.
+  docker image rm -f ctt-preflight:local >/dev/null 2>&1 || true
+  return "$status"
 }
 
 if [ "$resolve_changed" -eq 1 ]; then
-  run "cold resolve" cold_resolve
+  run_parallel "cold resolve" cold_resolve
 else
   echo ""
   echo "== cold resolve: skipped, no resolution wiring in the range"
 fi
 
 if [ "$build_changed" -eq 1 ]; then
-  # The container build resolves from the same mirror gradle.properties names;
-  # a machine whose network cannot reach it can point both at another copy.
-  # The array is expanded behind `+` because bash 3.2 treats an empty one as
-  # unset, and macOS still ships that version.
-  build_args=()
-  if [ -n "${ORG_GRADLE_PROJECT_artifactMirrorUrl:-}" ]; then
-    build_args+=(--build-arg "ARTIFACT_MIRROR_URL=$ORG_GRADLE_PROJECT_artifactMirrorUrl")
-  fi
-  run "image build" docker build --quiet ${build_args[@]+"${build_args[@]}"} -t ctt-preflight:local .
-  # The image is a means to an end; leaving it behind would be a leak of its own.
-  docker image rm -f ctt-preflight:local >/dev/null 2>&1 || true
+  run_parallel "image build" image_build
 else
   echo ""
   echo "== image build: skipped, no build inputs in the range"
+fi
+
+if ! wait_parallel; then
+  exit 1
 fi
 
 echo ""
