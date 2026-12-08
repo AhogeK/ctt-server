@@ -28,6 +28,7 @@
 
 | 版本 | 日期 | 主线交付 |
 | --- | --- | --- |
+| `0.121.11` | 2026-12-08 | chore(ci): route Renovate updates to develop with trigger-truthful CI evidence |
 | `0.121.1` | 2026-11-26 | fix(deploy): keep the colours off the ports other services own
 | `0.121.0` | 2026-11-24 | feat(deploy): run the production release as two colours behind the edge, on a verified digest |
 | `0.120.4` | 2026-11-19 | chore(build): move to Gradle 9.9.1 and Flyway 13.13.0 |
@@ -169,7 +170,7 @@
 | --- | --- | --- |
 | 压力/负载测试 | `src/` 无 perf/load/benchmark 测试 | 未做 |
 | 错误监控（Sentry 等） | 依赖与代码中无集成 | 未做 |
-| CI 流水线 | `.github/workflows/` 有 `ci.yml`（四个门 job：格式与测试、迁移兼容、SOPS 渲染、密钥与供应链）、`publish.yml`、`ci-notify.yml`、`installer-test.yml`；`master-protection` ruleset 已强制四项检查 | 已完成 |
+| CI 流水线 | `.github/workflows/` 有 `ci.yml`（四个门 job：格式与测试、迁移兼容、SOPS 渲染、密钥与供应链）、`publish.yml`、`ci-notify.yml`、`installer-test.yml`；`master-protection` ruleset 已强制四项检查；CI 仅对指向 master 的 PR 与 master push 触发，develop PR 无 CI，Renovate 更新靠该 head 的手动 dispatch 或后续 master 同步 PR 验证；Renovate App 仅装在本仓库，ci.yml 的 gitleaks/trivy pin 仍手动 | 已完成 |
 | 部署脚本配套 | 本地蓝绿（`deploy/lib/` + `deploy/local/stack.env`）、staging 预演栈（`deploy/staging/`，发布/回滚/恢复）、`deploy/secrets` 渲染、`deploy/edge` 两跳边缘、`Jenkinsfile`、生产蓝绿（`deploy/prod/`）均已落地并完成首发与回滚实测 | 已完成 |
 | 生产审计量级实测 | P3.9 首次生产基线实测：生产 `audit_logs` 已建表、180 天策略生效、1 行 / 139,264 B、18 轮零删除 sweep；开发参考同版本复测 29,884 行 / 10,166,272 B | 基线已完成；180 天稳态与非零删除由 P3.11 在 2027-06-05 后复测 |
 
