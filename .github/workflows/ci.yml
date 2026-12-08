@@ -21,9 +21,10 @@ concurrency:
 
 env:
   # Pinned, not `latest`: a scanner that changes under the repository would make
-  # yesterday's green build un-reproducible. Renovate carries the configuration
-  # (.github/renovate.json), but its app is not installed on this repository yet,
-  # so until it is these pins move by hand.
+  # yesterday's green build un-reproducible. Renovate is installed and manages
+  # the files its packageRules cover (.github/renovate.json), but the gitleaks
+  # and trivy pins in this workflow are not covered by those rules, so they
+  # still move by hand.
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
   TRIVY_IMAGE: aquasec/trivy:0.76.2
   SOPS_VERSION: v3.13.3
