@@ -106,7 +106,7 @@ jobs:
 
       - uses: sigstore/cosign-installer@v3
         with:
-          cosign-release: v2.6.0
+          cosign-release: v2.6.6
 
       # `--yes` skips the "this will be published to a transparency log" prompt,
       # which is meaningless in an unattended run. The signature lands in the
