@@ -94,3 +94,7 @@ deploy/prod/prod.env
 ### macOS ###
 .DS_Store
 ._*
+
+# Isolated physical worktrees for parallel verification agents.
+.worktrees/
+

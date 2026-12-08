@@ -129,8 +129,8 @@ Two details keep this from becoming a way to merge without being tested:
   the output is git-ignored, which costs a few seconds and would catch a
   documentation pull request that also committed a rendered secret.
 
-Pushes to `develop` and `master` never take the short path: the classifier
-answers `code=true` for every event that is not a pull request.
+Pushes to `master` never take the short path: the classifier answers
+`code=true` for every event that is not a pull request.
 
 ## The image is built once
 
@@ -361,9 +361,15 @@ anything the mirror does not carry.
 always, the full suite when code changed, a cold resolve when the resolution
 wiring changed, the image when a build input changed, the migration gates when
 the schema or one of those gates changed, and — with `--master` — a refusal to
-carry AI-only paths into a branch bound for master. It prints one
-verdict, `PREFLIGHT: green` or `PREFLIGHT: RED`, and the repository installs it
-as the push gate:
+carry AI-only paths into a branch bound for master. Normal feature branches are
+compared with `origin/develop`; a master-sync branch cut from `origin/master`
+must pass `--base origin/master`, otherwise the default range describes the
+develop/master divergence and falsely rejects AI paths that are not part of the
+sync. A version-only change to `gradle/libs.versions.toml` does not trigger
+resolution or the image build: the catalog is compared with `appVersion`
+removed. Independent gates start in parallel and all must pass before the
+single verdict, `PREFLIGHT: green` or `PREFLIGHT: RED`. The repository installs
+the script as the push gate:
 
 The cold resolve exists because a warm `GRADLE_USER_HOME` answers from cached
 metadata: it cannot show a missing checksum entry or an unreachable source, and
@@ -505,16 +511,17 @@ the `push` run while the pull request had passed. `.dockerignore` excludes
 `.github/*` and re-includes exactly that one file, so the classifier stays a
 single source; a change to the signatures applies to both paths.
 
-Re-running a job is therefore the right response to a 429 and the wrong
-response to a red test. Before concluding that a merge is fine, check the run
-the merge itself started: a pull request's green checks do not cover the `push`
-run on the base branch, which is a different run on a different commit.
+Re-running a job is therefore the right response to a 429 and the wrong response to a red test.
+Before concluding that a merge to `master` is fine, check the run the merge
+itself started: a pull request's green checks do not cover the `push` run on
+`master`, which is a different run on a different commit. A merge to `develop`
+has no push run to wait for; its pull request checks are the gate.
 
 | Symptom | Read as |
 | --- | --- |
 | `status code 429`, then the retry passes | registry throttling; nothing to fix |
 | `status code 429` on both attempts | wait a few minutes and re-run the job |
-| the `push` run is red while the pull request was green | the merge commit is untested — look at this run, not the pull request |
+| the `push` run on `master` is red while the pull request was green | the merge commit is untested — look at this run, not the pull request |
 
 ## When a gate fails, someone hears it
 
@@ -536,11 +543,18 @@ until it has been merged. And the trigger is the *workflow*, not a schedule: a
 failure that happens while the notification job itself is broken is silent, which
 is why the job is small and has no dependencies beyond `gh` and `curl`.
 
-For a verdict on one run from a shell, `.github/scripts/wait-for-run.sh <id>`
-blocks with `gh run watch` and prints `VERDICT: green` or `VERDICT: RED` from the
-API's `status` and `conclusion`, exiting with the same answer. Piping `gh run
-watch --exit-status` into `tail` does not work: the exit status belongs to
-`tail`, and the lines you see are the last steps rather than the conclusion.
+For a verdict on a pull request from a shell, use
+`.github/scripts/wait-for-pr.sh <pr> [deadline-seconds]`. It subscribes once to
+the PR's check-suite completion events, reads the current checks at the start
+and after each event, and stops on a hard deadline. A normal PR costs one
+subscription plus one check read per check suite, not a request every 10
+seconds. A bare `gh run watch <run-id>` is not a verdict: on 2026-12-07 run
+`47735481790` was `completed/success` with all five checks green at 02:32:23Z
+while the watcher stayed blocked for 20 minutes. Piping `gh run watch
+--exit-status` into `tail` is worse — the exit status belongs to `tail`, and the
+lines are the last steps rather than the conclusion. For a merge on `master`,
+`.github/scripts/wait-for-head.sh <branch>` still waits for every run the merge
+created, including `Publish` and the notification runs.
 
 ## Related
 

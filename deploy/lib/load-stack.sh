@@ -19,10 +19,19 @@ if [ ! -f "$CTT_STACK_FILE" ]; then
   exit 1
 fi
 
+# An agent inside a bridge container cannot reach the host through loopback.
+# Preserve an explicit caller-provided Prometheus address instead of letting
+# the stack file overwrite it; only the address changes, never the contract.
+prometheus_override="${CTT_PROMETHEUS_URL:-}"
 set -a
 # shellcheck disable=SC1090
 . "$CTT_STACK_FILE"
 set +a
+if [ -n "$prometheus_override" ]; then
+  CTT_PROMETHEUS_URL="$prometheus_override"
+fi
+export CTT_PROMETHEUS_URL
+
 
 stack_name=${CTT_STACK_NAME:-$(basename "$(dirname "$CTT_STACK_FILE")")}
 

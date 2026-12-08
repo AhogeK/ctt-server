@@ -15,11 +15,14 @@ application default is 0, which keeps every row: deletion is deliberately an ope
 not something an application default does silently. Enabling it deletes the **whole row**, not just
 IP/UA; the current code has no redaction path that would keep the event while removing those fields.
 
-The development database held 29,801 audit rows / 11 MB on 2026-11-09. Production volume is not yet
-measurable because `ctt_server_prod` has no schema until the first production start (verified
-2026-11-11: no tables); the post-deployment measurement is an activation step of its own. The policy
-therefore has to be explicit now. The committed base default stays 0; the approved period is part of
-the production profile (2026-11-11 amendment).
+The development database held 29,801 audit rows / 11 MB on 2026-11-09. At the time of the decision,
+production volume was unmeasurable because `ctt_server_prod` had no schema until its first production
+start (verified 2026-11-11: no tables). The first start created the schema on 2026-12-07; the first
+production baseline was measured on 2026-12-08 (1 row, 139,264 B total, 122,880 B of indexes, 18
+zero-delete sweeps per colour). The 180-day steady-state and whole-row deletion are time-dependent
+and are not claimed by that baseline. The policy therefore had to be explicit when it was set; the
+committed base default stays 0 and the approved period is part of the production profile (2026-11-11
+amendment).
 
 ## Decision
 
@@ -36,9 +39,9 @@ The production audit retention period is **180 days**.
   edit.
 
 The decision uses a six-month investigation window. The alternatives table records why 90 days,
-365 days, indefinite retention and redaction were not selected. The measured development volume
-is small, but production measurement remains the gate for activation so the storage cost is known
-rather than assumed.
+365 days, indefinite retention and redaction were not selected. The development volume is small and
+the 2026-12-08 production baseline is near-empty; steady-state storage cost remains unmeasured until
+rows have crossed the window.
 
 ## Alternatives considered
 
@@ -115,8 +118,8 @@ apply to any populated database. `AuditRetentionJob` logs the effective policy a
 warning when the production profile keeps every row) and logs each sweep's cutoff, deleted row count
 and duration, including sweeps that delete nothing and sweeps that fail (a failure reports the
 cutoff and the rows deleted before the exception), so step 4 can be verified from the log as well as
-from row counts. Step 5's production measurement remains open until the first production start and
-real traffic.
+from row counts. A 2026-12-08 baseline recorded the effective policy and zero-delete sweeps; step 5
+remains open until an audit row has actually passed the 180-day cutoff.
 
 ## Approval Record
 
@@ -141,5 +144,4 @@ real traffic.
 - `src/main/resources/application-prod.yaml` (`ctt.audit.retention`)
 - `src/test/java/com/ahogek/cttserver/common/config/ProductionRetentionPolicyTest.java`
 - `docs/decisions/ADR-0001-audit-payload-boundary.md`
-- Development measurement (2026-11-09): `audit_logs` 29,801 rows / 11 MB. Production volume is
-  unmeasured until the first production start creates the schema.
+- Development measurement (2026-11-09): `audit_logs` 29,801 rows / 11 MB; same-query re-measurement on 2026-12-08 with PostgreSQL 19.0: 29,884 rows / 10,166,272 B. Production baseline (2026-12-08, PostgreSQL 19.0): schema present, 1 audit row / 139,264 B total; the near-empty baseline and 180-day steady-state remain unmeasured.

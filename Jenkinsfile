@@ -38,18 +38,28 @@ pipeline {
         string(name: 'OBSERVE_SECONDS',
                defaultValue: '300',
                description: 'How long traffic is watched on the new colour before the release is called')
-        // The deploy job is written for an agent on the deployment host, where
-        // loopback reaches the host processes. When the controller runs in a
-        // bridge container, the caller supplies the host address instead; the
-        // deployment fact stays in the triggering parameters, not in this file.
-        string(name: 'DATA_PLANE_HOST',
+        // The deploy controller may run in a bridge container. One host
+        // address drives the data-plane preflight, Prometheus, the edge and
+        // the application endpoints; the app containers still use loopback
+        // for PostgreSQL and Redis because they are host-networked.
+        string(name: 'DEPLOY_HOST',
                defaultValue: '127.0.0.1',
-               description: 'Address the Jenkins agent uses to reach the host PostgreSQL and Redis')
+               description: 'Host address the agent uses for PostgreSQL, Redis, Prometheus, the edge and readiness probes')
+
+        // Normal releases use master. An approved hotfix can point the same
+        // job at develop without first merging master; master remains the
+        // default so a silent branch change cannot ship unreviewed code.
+        string(name: 'RELEASE_REF',
+               defaultValue: 'master',
+               description: 'Git ref the deploy job checks out; master for normal releases')
     }
 
     environment {
         REPO_DIR = '/repository/ctt-server'
         CTX_PATH = '/ctt-server'
+        // One helper per build: Data plane starts it, Deploy and Report reuse
+        // it, and post always removes it even when the build is aborted.
+        HOST_HELPER = "ctt-release-${env.BUILD_NUMBER}"
     }
 
     stages {
@@ -58,7 +68,7 @@ pipeline {
             steps {
                 dir("${REPO_DIR}") {
                     git url: 'https://github.com/AhogeK/ctt-server.git',
-                        branch: 'master'
+                        branch: "${params.RELEASE_REF}"
                 }
             }
         }
@@ -87,20 +97,88 @@ pipeline {
         stage('Data plane') {
             steps {
                 dir("${REPO_DIR}") {
-                    // PostgreSQL and Redis are processes on this host, not
-                    // containers (docs/production-data-isolation.md). A release
-                    // cannot create them, so fail here rather than halfway
-                    // through a switch.
+                    // The agent can be a bridge container: its 127.0.0.1 is
+                    // not the deployment host's. One named, host-networked
+                    // helper is created here and reused by Deploy and Report.
                     sh '''
                         set -eu
-                        host="${DATA_PLANE_HOST:-127.0.0.1}"
-                        for port in 5432 6379; do
-                            if ! python3 -c "import socket, sys; s = socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('$host', $port)))"; then
-                                echo "$host:$port is not accepting connections on the deployment host" >&2
-                                exit 1
-                            fi
-                        done
-                        echo "the host's PostgreSQL and Redis answer on $host:5432 and $host:6379"
+                        docker inspect jenkins-blueocean >/dev/null || {
+                            echo "the jenkins-blueocean container is not visible to the agent" >&2
+                            exit 1
+                        }
+                        socket_gid="$(stat -c %g /var/run/docker.sock)"
+
+                        # A retry of the same build must not leave two helpers;
+                        # post always is the owner of cleanup during a run.
+                        docker rm -f "$HOST_HELPER" >/dev/null 2>&1 || true
+                        docker run -d --name "$HOST_HELPER" --network host \
+                            --user 1000:1000 --group-add "$socket_gid" \
+                            --volumes-from jenkins-blueocean \
+                            -v /var/run/docker.sock:/var/run/docker.sock \
+                            -e HOME=/var/jenkins_home \
+                            -e DOCKER_CONFIG=/var/jenkins_home/.docker \
+                            -e REPO_DIR=/repository/ctt-server \
+                            -e DEPLOY_HOST=127.0.0.1 \
+                            -e CTT_PROMETHEUS_URL=http://127.0.0.1:9090 \
+                            -e CTT_EDGE_URL=http://127.0.0.1:18080 \
+                            -e CTT_EDGE_ADMIN_URL=http://127.0.0.1:2019 \
+                            -e CTT_APP_HOST=127.0.0.1 \
+                            -e OBSERVE_SECONDS="${OBSERVE_SECONDS:-300}" \
+                            -e SECRET_GID=1000 \
+                            --entrypoint bash myjenkins-blueocean:latest \
+                            -c 'while :; do sleep 60; done'
+
+                        # The quoted heredoc is read by bash inside the helper:
+                        # withEnv does not cross docker run, and a sh -c wrapper
+                        # would expand these variables on the agent instead.
+                        docker exec -i "$HOST_HELPER" bash -s <<'HOST_HELPER_SCRIPT'
+set -euo pipefail
+cd "$REPO_DIR"
+
+for tool in bash timeout curl docker; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "$tool is missing in the host-network helper" >&2
+        exit 1
+    }
+done
+
+# --volumes-from jenkins-blueocean is what makes these the host's files; a
+# plain -v /repository would resolve on the daemon's filesystem instead.
+for path in deploy/prod/prod.env deploy/edge/Caddyfile \
+            deploy/prod/stack.env; do
+    [ -f "$path" ] || { echo "the helper cannot see $path" >&2; exit 1; }
+done
+for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
+            OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
+            GITHUB_CLIENT_SECRET RESEND_API_KEY; do
+    [ -s "deploy/secrets/run/$name" ] || {
+        echo "the helper cannot see the rendered secret $name" >&2
+        exit 1
+    }
+done
+
+docker info >/dev/null || {
+    echo "the helper cannot reach the Docker socket" >&2
+    exit 1
+}
+
+probe_tcp() {
+    timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null
+}
+
+echo "checking the deployment host at $DEPLOY_HOST"
+for port in 5432 6379 9090; do
+    if ! probe_tcp "$DEPLOY_HOST" "$port"; then
+        echo "$DEPLOY_HOST:$port is not accepting connections on the deployment host" >&2
+        exit 1
+    fi
+done
+curl -sf --max-time 5 "$CTT_PROMETHEUS_URL/-/ready" >/dev/null || {
+    echo "Prometheus is not answering at $CTT_PROMETHEUS_URL; the observation window needs the probes" >&2
+    exit 1
+}
+echo "the host's PostgreSQL, Redis and Prometheus answer from the host-network helper"
+HOST_HELPER_SCRIPT
                     '''
                 }
             }
@@ -192,52 +270,101 @@ pipeline {
         stage('Deploy') {
             steps {
                 dir("${REPO_DIR}") {
+                    // No withEnv here: the helper already carries the explicit
+                    // loopback endpoints set when Data plane created it.
                     sh '''
                         set -eu
-                        export SECRET_GID="${SECRET_GID:-$(id -g)}"
+                        docker exec -i "$HOST_HELPER" bash -s <<'HOST_HELPER_SCRIPT'
+set -euo pipefail
+cd "$REPO_DIR"
 
-                        # The edge only; colours start through the release, so a
-                        # container never comes up from an unverified image.
-                        ./deploy/prod/up.sh
+for tool in bash timeout curl docker; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "$tool is missing in the host-network helper" >&2
+        exit 1
+    }
+done
 
-                        if [ ! -s build/jenkins/image-ref ]; then
-                            echo "the verify stage recorded no reference; a deploy without one would run whatever Compose finds" >&2
-                            exit 1
-                        fi
-                        IMAGE_REF="$(cat build/jenkins/image-ref)"
-                        export IMAGE_REF
+for path in build/jenkins/image-ref deploy/prod/prod.env \
+            deploy/edge/Caddyfile deploy/prod/stack.env; do
+    [ -f "$path" ] || { echo "the helper cannot see $path" >&2; exit 1; }
+done
+for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
+            OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
+            GITHUB_CLIENT_SECRET RESEND_API_KEY; do
+    [ -s "deploy/secrets/run/$name" ] || {
+        echo "the helper cannot see the rendered secret $name" >&2
+        exit 1
+    }
+done
 
-                        serving="$(./deploy/prod/switch-colour.sh)" || { echo "cannot read which colour serves now; is the edge up?" >&2; exit 1; }
-                        serving="${serving%% *}"
+echo "observation targets: prometheus=${CTT_PROMETHEUS_URL} edge=${CTT_EDGE_URL} admin=${CTT_EDGE_ADMIN_URL} app=${CTT_APP_HOST}"
 
-                        # Which colour a release means is a rule release.sh owns
-                        # (--next). The job only adds the one fact it can see: a
-                        # host where no colour runs needs the explicit first-release
-                        # flag, or a broken edge would look like a fresh install.
-                        # The window is the release: it fails, and sends traffic
-                        # back, on the first probe failure, 5xx or p95 above the
-                        # contract, and --image makes it check the container
-                        # against the digest afterwards.
-                        set -- --next --image "$IMAGE_REF" --observe "${OBSERVE_SECONDS}"
-                        case "$serving" in
-                            unknown) set -- --first-release "$@"
-                                     echo "nothing is serving yet: this is the first release" ;;
-                            blue|green) ;;
-                            *) echo "cannot read which colour serves now: $serving" >&2; exit 1 ;;
-                        esac
-                        ./deploy/prod/release.sh "$@"
+# The edge only; colours start through the release, so a
+# container never comes up from an unverified image.
+./deploy/prod/up.sh
+
+[ -L deploy/prod/edge-upstream/active.caddy ] || {
+    echo "the helper cannot see the edge upstream symlink" >&2
+    exit 1
+}
+
+probe_tcp() {
+    timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null
+}
+for port in 18080 2019; do
+    if ! probe_tcp "$DEPLOY_HOST" "$port"; then
+        echo "$DEPLOY_HOST:$port is not answering after the edge started" >&2
+        exit 1
+    fi
+done
+curl -sf --max-time 5 "$CTT_EDGE_ADMIN_URL/config/" >/dev/null || {
+    echo "the edge admin is not answering on $CTT_EDGE_ADMIN_URL" >&2
+    exit 1
+}
+
+IMAGE_REF="$(cat build/jenkins/image-ref)"
+export IMAGE_REF
+
+serving="$(./deploy/prod/switch-colour.sh)" || { echo "cannot read which colour serves now; is the edge up?" >&2; exit 1; }
+serving="${serving%% *}"
+
+set -- --next --image "$IMAGE_REF" --observe "${OBSERVE_SECONDS}"
+case "$serving" in
+    unknown) set -- --first-release "$@"
+             echo "nothing is serving yet: this is the first release" ;;
+    blue|green) ;;
+    *) echo "cannot read which colour serves now: $serving" >&2; exit 1 ;;
+esac
+./deploy/prod/release.sh "$@"
+HOST_HELPER_SCRIPT
                     '''
                 }
             }
         }
 
+
         stage('Report') {
             steps {
                 dir("${REPO_DIR}") {
                     sh '''
-                        set -euo pipefail
-                        running="$(./deploy/prod/switch-colour.sh)"
-                        echo "serving: $running"
+                        set -eu
+                        # Reading the live edge is host-dependent: it runs in
+                        # the same helper with the same loopback endpoints.
+                        docker exec -i "$HOST_HELPER" bash -s <<'HOST_HELPER_SCRIPT'
+set -euo pipefail
+cd "$REPO_DIR"
+[ -L deploy/prod/edge-upstream/active.caddy ] || {
+    echo "the helper cannot see the edge upstream symlink" >&2
+    exit 1
+}
+running="$(./deploy/prod/switch-colour.sh)" || { echo "cannot read the live edge after release" >&2; exit 1; }
+echo "serving: $running"
+
+HOST_HELPER_SCRIPT
+
+                        # Read-only container facts stay on the agent through
+                        # the Docker socket; they do not depend on loopback.
                         for colour in blue green; do
                             id="$(docker ps -q -f "name=ctt-prod-app-$colour" || true)"
                             if [ -n "$id" ]; then
@@ -252,6 +379,13 @@ pipeline {
     }
 
     post {
+        always {
+            sh '''#!/bin/sh
+                # release.sh has finished (or the build was aborted): only now
+                # remove the per-build helper. --rm would not cover an abort.
+                docker rm -f "$HOST_HELPER" >/dev/null 2>&1 || true
+            '''
+        }
         success {
             echo "Release passed its window. Rollback stays one command away; the previous colour is still running."
         }

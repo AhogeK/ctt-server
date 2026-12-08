@@ -169,12 +169,28 @@ and says the package has to be publicly pullable — `cosign` reads the
 signature from the transparency log and the attestation from the registry, so
 the check itself works either way, but `docker pull` does not.
 
+The deploy job on the existing Jenkins server is named `ctt-server-prod`. A
+job named `ctt-server-test` is deprecated and must not be used for a release.
 When the Jenkins controller runs as a bridge container instead of on the
-deployment host, loopback inside the job is not the host loopback. Pass
-`DATA_PLANE_HOST=<host-reachable address>` when starting the build so the
-pre-flight port probe reaches the host's PostgreSQL and Redis. The default
-`127.0.0.1` remains correct for an agent that runs on the host; the address is a
-deployment fact supplied by the trigger, not stored in the repository.
+deployment host, loopback inside the job is not the host loopback. The job
+therefore runs the data-plane probe, the deploy and the post-release edge read
+in one per-build `myjenkins-blueocean:latest` helper started with `--network
+host`, the Docker socket group and `--volumes-from jenkins-blueocean`. The same
+volumes supply `/var/jenkins_home/.docker/config.json` for private pulls.
+Inside that helper `DEPLOY_HOST=127.0.0.1` and the Prometheus, edge, admin and
+application URLs are loopback on the deployment host. `DEPLOY_HOST` is a
+host-reachable address only when the agent itself runs on the deployment host;
+do not pass a LAN address for this helper-based job — the services listen on
+loopback. The application containers still use loopback for PostgreSQL and
+Redis because they are host-networked (`DB_HOST` and `REDIS_HOST` stay at
+`127.0.0.1` in `deploy/prod/stack.env`). The helper is removed in the job's
+`post always`, including when the build is aborted.
+
+`RELEASE_REF` chooses the Git ref the job checks out. It defaults to `master`,
+so a normal release starts from protected code. While a fix is still on
+develop, the trigger must set `RELEASE_REF=develop` explicitly; the master sync
+still needs its own authorization.
+
 
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.
