@@ -11,7 +11,7 @@
 
 **Architecture:** 登录先验证密码，再根据 `users.totp_confirmed_at` 决定签发 token 还是返回 202 挑战；挑战用 Redis 存一次性 token，TOTP 用 `otp-java` 校验并以 `totp_last_used_step` 防重放；恢复码哈希存独立表，使用原子占用；启用/关闭 2FA 时撤销其他会话，API key 创建要求网页会话并在启用 2FA 时二次验证。
 
-**Tech Stack:** Java 25 · Spring Boot 4.1.2 · Spring Security 7 · PostgreSQL/Flyway · Redis · `com.github.bastiaanjansen:otp-java:2.2.0` · JUnit 6 + Testcontainers.
+**Tech Stack:** Java 25 · Spring Boot 4.2.0 · Spring Security 7 · PostgreSQL/Flyway · Redis · `com.github.bastiaanjansen:otp-java:2.2.0` · JUnit 6 + Testcontainers.
 
 **Spec:**
 - `.omp/reports/2026-10-30/two-factor-reply-to-frontend.md`（最终契约，含 3 条采纳建议）
