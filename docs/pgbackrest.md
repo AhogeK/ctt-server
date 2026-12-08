@@ -136,7 +136,7 @@ remote status.
 
 ```bash
 scripts/remote-sudo.sh --host <ssh-host> --pane ctt-sudo-ops:0.0 \
-  --workdir /home/ahogek/ctt-pgbackrest/ops --label <unique> \
+  --workdir /path/to/host-workdir --label <unique> \
   --timeout 180 --command 'sudo -n <command>'
 ```
 
