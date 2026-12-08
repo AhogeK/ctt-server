@@ -38,8 +38,10 @@ backups. Expiry runs only after `verify` succeeds — never before.
 | `pgbackrest-check.timer` | daily 04:00 | `pgbackrest check`, then publish status |
 
 Timers are persistent, so a missed run catches up after a reboot. PostgreSQL
-archives WAL through `/usr/local/bin/command_rotate`, which `exec`s `pgbackrest
-archive-push` and preserves its exit status. `archive_timeout=60` bounds the
+archives WAL through `/usr/local/bin/pgbackrest-archive-push`, which `exec`s
+`pgbackrest archive-push` and preserves its exit status. The name is required:
+`pgbackrest check` refuses an `archive_command` that does not contain the
+literal `pgbackrest`. `archive_timeout=60` bounds the
 window for an inactive cluster without spending the whole recovery-point
 objective before archiving starts.
 
@@ -72,13 +74,15 @@ cipher include exists before that step.
 
 `pgbackrest check` forces a restore point and WAL switch, so it proves that
 PostgreSQL can hand a segment to the archive. `verify` checks repository
-integrity but is not a restore. The check service publishes three textfile
-metrics through node_exporter:
+integrity but is not a restore. The scripts publish four textfile metrics
+through node_exporter:
 
 - `ctt_pgbackrest_status` — `0` when the last check failed, including failures
   that a later `pgbackrest info` would no longer show;
 - `ctt_pgbackrest_full_backup_age_seconds` — age of the newest successful full;
-- `ctt_pgbackrest_last_backup_timestamp_seconds` — newest backup of any type.
+- `ctt_pgbackrest_last_backup_timestamp_seconds` — newest backup of any type;
+- `ctt_pgbackrest_verify_status` — `0` when the last backup verify failed.
+
 
 `PgBackRestFullStale` warns after eight days and `PgBackRestCheckFailing` pages
 after ten minutes. Both use `stanza="ctt-prod"`; changing the stanza name means
@@ -89,21 +93,57 @@ changing the rules, tests and dashboard queries together.
 A restore is a drill on a scratch cluster, never on production. The target data
 directory must be `/var/lib/postgresql/ctt-pgbackrest-drill-*`, the drill port
 must not be a live PostgreSQL port, and the command requires `--yes`. The
-restored cluster starts with `archive_mode=off` so it cannot push WAL into the
+restored cluster uses its own configuration: an absolute `pg_ctl` path from
+`pg_config`, a scratch `postgresql.conf` with loopback-only, non-production
+ports and sockets, disabled SSL/WAL archiving, and the Debian auth files from
+the matching `/etc/postgresql/<major>/main`. It cannot push WAL into the
 production repository.
+
+Prefer an LSN target over a wall-clock target. A time target must be strictly
+after the backup's stop time and at or before the last archived WAL record;
+outside that window pgBackRest rejects it or PostgreSQL stops before reaching
+it. An LSN names a real record: dump the archived segment and pick an LSN from
+its output, then pass `--target-type lsn`.
 
 ```bash
 sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
   --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-$(date -u +%Y%m%dT%H%M%SZ) \
-  --target '2026-12-08 04:00:00+08' --yes
+  --target-type lsn --target '0/07000138' --yes \
+  --expect-flyway 20261105120000 --expect-audit-rows 1 \
+  --expect-session-rows 0 --expect-tables 19 \
+  --expect-table-list /path/to/expected-tables.txt
 ```
 
-The script prints Flyway history, `audit_logs` and `coding_sessions` counts and
-the public table count after the point-in-time restore, then stops the scratch
-cluster. A drill that only starts the cluster proves nothing: compare those
-values with the source at the chosen target before recording it as recovered.
+The expected values are optional; when supplied, a mismatch fails the drill
+after the scratch cluster is stopped. The expected table-list file contains
+sorted `public` table names, one per line; the script compares the restored
+list with `diff -u`. The script still prints Flyway history, `audit_logs` and
+`coding_sessions` counts and the public table count after the point-in-time
+restore, then stops the scratch cluster. A drill that only starts the cluster
+proves nothing: compare those values with the source at the chosen target
+before recording it as recovered.
 A passphrase lost after backups exist makes them unreadable; rotation requires
 a new repository proven restorable before the old one is retired.
+
+## Authenticated host commands
+
+`scripts/remote-sudo.sh` reuses an already-authenticated tmux pane instead of
+asking for sudo on every call. The pane owns the sudo timestamp; the helper
+never stores a password. Each call gets a unique file prefix, writes stdout,
+stderr and the exit status under a remote work directory, polls once per
+second up to a timeout, then removes the temporary files and exits with the
+remote status.
+
+```bash
+scripts/remote-sudo.sh --host <ssh-host> --pane ctt-sudo-ops:0.0 \
+  --workdir /home/ahogek/ctt-pgbackrest/ops --label <unique> \
+  --timeout 180 --command 'sudo -n <command>'
+```
+
+The host and pane must already exist and the pane must hold a live sudo
+timestamp; otherwise the helper reports an explicit timeout or failure. Keep
+the label unique per concurrent call, and do not pass credentials in the
+command text.
 
 ## Boundaries
 
