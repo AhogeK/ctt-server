@@ -1,0 +1,11 @@
+#!/bin/sh
+# PostgreSQL archive_command wrapper for production pgBackRest.
+# PostgreSQL retries when this exits non-zero, so never mask pgBackRest status.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  echo "archive-push needs exactly one WAL segment path" >&2
+  exit 2
+fi
+
+exec pgbackrest --stanza=ctt-prod archive-push "$1"

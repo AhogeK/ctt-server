@@ -1,0 +1,8 @@
+[Timer]
+OnCalendar=Mon..Sat 02:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=pgbackrest-diff.service
+
+[Install]
+WantedBy=timers.target

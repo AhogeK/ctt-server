@@ -55,6 +55,7 @@
 - **Rehearsed before it ships.** A staging stack (`deploy/staging/`) runs the same release
   implementation on its own ports, containers and database, so a release, a rollback and a
   database restore are proven on one machine before the cutover reaches the host that serves users.
+- **Backups designed to be proven.** The encrypted pgBackRest mechanism ships with weekly fulls, daily differentials, WAL archiving, verified expiry and scratch-cluster restore drills; production installation and a live restore proof are recorded separately from the code delivery.
 - **A rollback is a switch.** Production runs two colours behind the edge. A release moves the edge to the
   colour that has just been verified and keeps watching; a rollback points the edge at the colour that is
   still running the previous digest. The same scripts run on a laptop, on staging and on the deployment
@@ -194,6 +195,7 @@ the [Developer Handbook](docs/developer-handbook.md).
 | [Production Data Isolation](docs/production-data-isolation.md) | production database, role, Redis logical database, data-plane network and verification |
 | [Production Configuration](docs/production-configuration.md) | required production environment, startup guard rules and the API-documentation posture |
 | [Operations Runbook](docs/ops-runbook.md) | what to do when an alert fires: first checks, per-alert triage, silencing, proving the paging path and rotating the bot credential |
+| [Encrypted PostgreSQL Backups](docs/pgbackrest.md) | pgBackRest repository layout, encryption, retention, schedules, verification and scratch-cluster restore drills |
 | [Continuous Integration](docs/ci.md) | what runs on every pull request, which gate turns red for what, how the CI identity is supplied and how to reproduce each gate locally |
 
 ## Related projects

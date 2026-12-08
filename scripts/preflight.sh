@@ -37,6 +37,9 @@ cd "$root"
 # Where the warm build keeps its caches; the cold step borrows only its Gradle
 # distribution from here.
 warm_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+# pin the gate image: an unpinned scanner changes under the repository without
+# a reviewed change, which is the same failure mode CI avoids with its pins.
+promtool_image="prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
 
 all_tree=0
 master=0
@@ -106,11 +109,13 @@ resolve_changed=0
 build_changed=0
 boundary_changed=0
 migrations_changed=0
+backup_changed=0
 if [ "$all_tree" -eq 1 ]; then
   code_changed=1
   resolve_changed=1
   build_changed=1
   migrations_changed=1
+  backup_changed=1
 else
   # Anything the compiler, the formatter or the test suite reads.
   matches '^(src/|gradle/|gradle\.properties$|build\.gradle\.kts$|settings\.gradle\.kts$)' && code_changed=1
@@ -131,6 +136,10 @@ else
   # CI/Jenkins boundaries: the workflow trigger and the deploy ref are part of
   # the release contract, so a change to either must pass the same assertions.
   matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
+  # Operational scripts fail on the host, not in a Java test: backup guards and
+  # the tmux-based sudo bridge both need their shell behaviour tested.
+  matches '^(deploy/backup/|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/pgbackrest\.sh$|scripts/remote-sudo\.sh$|scripts/tests/pgbackrest-test\.sh$|scripts/tests/remote-sudo-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
+    backup_changed=1
 fi
 
 step=""
@@ -199,6 +208,19 @@ if [ "$migrations_changed" -eq 1 ]; then
 else
   echo ""
   echo "== migrations: skipped, the range touches no migration"
+fi
+if [ "$backup_changed" -eq 1 ]; then
+  run "pgbackrest scripts" ./scripts/tests/pgbackrest-test.sh
+  run "remote sudo" ./scripts/tests/remote-sudo-test.sh
+  run "promtool rules" docker run --rm --entrypoint promtool \
+    -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+    "$promtool_image" check rules /etc/prometheus/rules/alerts.yml
+  run "promtool rule tests" docker run --rm --entrypoint promtool \
+    -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+    "$promtool_image" test rules /etc/prometheus/rules/tests/alerts_test.yml
+else
+  echo ""
+  echo "== pgbackrest: skipped, the range touches no backup code or rules"
 fi
 
 if [ "$code_changed" -eq 1 ]; then

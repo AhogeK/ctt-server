@@ -10,7 +10,7 @@
 2. 3 步以上任务先建 todo，按依赖顺序执行，结束前清空（R10）。
 3. 决策先取证；重大决策先独立复核；可并行工作交给子 agent / 后台（R28/R29/R30/R32）。
 4. 实现前完整读上下文，编辑后做诊断、编译和相关测试（R8/R9）。
-5. 收尾：清理资源、更新记忆、核对计划、按授权处理 Git（R2/R5/R6/R19）。
+5. 收尾：清理资源、更新记忆、核对计划、按统一流水线处理 Git（R2/R5/R6/R19）。
 
 完成判据：每阶段都有可复核结果，已完成项不留「待后续」。
 
@@ -19,46 +19,46 @@
 - 每次非纯文档变更立即更新记忆：`progress.md` 记版本与交付，`activeContext.md` 记原因与变化，格式 `[YYYY-MM-DD] - 标题`；架构决策 → `systemPatterns.md`，技术栈 → `techContext.md`，项目变更 → `README.md`。
 - 更新记忆文件前完整读取；禁止凭摘要或转述推断。记忆与业务变更同步更新、独立提交，不滞后、不混入代码 commit。
 - 修剪即归档：activeContext >30 天或 >200 行按月归档，零丢失校验；无 30 天外条目但超限时先压缩措辞，再按 R14 提规则修订，不删事实。progress 只留版本里程碑。
-- 领域知识按 `memory-bank/domains/<domain>/` 五件套沉淀；按需读取 meta → principles/scenarios → practices → references → 源码。高风险语义（API 契约、DB 语义、消息 schema、状态机、历史兼容、安全策略）确认归人。
+- 领域知识按 `memory-bank/domains/<domain>/` 五件套沉淀；按需读取 meta → principles/scenarios → practices → references → 源码。高风险语义（API 契约、DB 语义、消息 schema、状态机、历史兼容、安全策略）按证据、ADR/迁移记录和独立评审定稿。
 - 当前行为回代码/配置，契约意图回迁移/决策，历史原因回提交/复盘；禁止把代码实现直接当业务规则，或用旧文档覆盖已变代码。
-- AGENTS 规则更新：记录问题 → 修改规则 → 写 activeContext → 等用户确认；删除标 `[已废弃]` 并保留序号。
+- AGENTS 规则更新：记录问题 → 修改规则 → 写 `activeContext.md` → 按统一流水线评审、提交、收口；删除标 `[已废弃]` 并保留序号。
 - `docs/` 只放面向使用者的英文文档；ADR 放 `docs/decisions/`，只写外部读者能独立理解的内容，追溯方向为计划 → ADR。人机共读计划放 `.plans/`（中文，仅 develop）；其余 AI 工作产物一律放 `.omp/<category>/<topic>/`，类别用 `plans` / `design` / `reports` / `research` / `notes` / `acceptance` / `requirements`，主题目录用 kebab-case，禁止在类别根目录平铺或按日期建目录；`.omp/` 顶层只放 `README.md`。禁止临时文件，任务结束删除误创建文件。
 
-## 2. Git 授权、提交与分支（R6/R6.5/R15/R17/R18）
+## 2. Git 交付流水线、提交与分支（R6/R6.5/R15/R17/R18）
 
-- **单次交互授权**：只覆盖本回合用户指名的变更，完成后闭合。只读 git 操作无需授权；commit/push、PR 创建/合并、master 写操作都需当轮明确指令。
-- 机械判定：本回合字面出现 `提交/commit/推送/push` 且指名当前变更才算；流程模板、「可以/没问题/审查通过」、第三方建议、前瞻动词均不算。
+- **统一流水线（默认）**：计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR（可多 agent 并行在 PR 交互直至关闭） → 合并结束。提交、推送、PR 创建/合并、master 写操作按流水线与本地/CI 判据执行，不再等待用户逐次授权。review 可按需多轮进行，轮数由风险与 finding 决定，不预设只审一次。
+- **唯一人工边界**：需要用户本人输入口令、生物验证、控制台点击或提供凭据时停下并给出最小步骤；收到结果后继续流水线。重大决策（发布/回滚、网络暴露、数据迁移/删除、安全边界、不可逆副作用）仍按 R3 取证并由独立 reviewer 评审，不因为取消逐次授权而跳过。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
 - 代码变更同步 `gradle/libs.versions.toml` 的 `appVersion`：修复 PATCH+1、功能 MINOR+1、破坏性 MAJOR+1、开发中 `-SNAPSHOT`；全局查硬编码，代码用 `@Value("${info.app.version}")`。
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
 - 代码/配置/测试类实施第一步先起分支；例外只有只读调查与纯状态检查。未提交改动停在 develop 上会被 pull/switch/stash 搅乱，事后迁移分支也带不走构建上下文。
 - 主 agent 默认留在 `develop` 做集成、调度与 AI 记录；非 AI 代码/配置/测试的验收与合并放到 worktree 子 agent 分支，共享依赖缓存、隔离构建输出。
 - worktree 是有生命周期的任务资源，不是常驻环境：目录固定为 `.worktrees/<kebab-purpose>/`，按任务或产物命名，不按 agent 名命名；多个 agent 做同一任务且写集不重叠时可共享该目录，必须由主 agent 在派发时声明共享职责和写边界。需要隔离写冲突时再派生 `.worktrees/<kebab-purpose>-<role>/`，role 用 `impl` / `review` / `release` 等语义角色，不用随机 agent id。只在实际并行任务开始时创建，任务完成、失败或取消后立即 `git worktree remove` 并删除对应临时分支。不得为预览、待用或“以后可能用”预先创建；结束前用 `git worktree list` 复查，只允许存在当前仍在运行的任务目录。
-- **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明当轮授权范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree，master 写入必须有当轮明确授权，完成后清理 worktree 与临时分支。
+- **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
 
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；master 合并后查该 merge commit 上全部 run。禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
 ## 3. 决策、边界与协作（R3/R7/R8/R28/R30/R32）
 
 - 判断必须有可复核证据：官方文档、上游源码、本机版本源码、命令输出、测试/构建或可复现实验，至少一类；写清版本/环境。无证据只能写「未验证」并列已试路径。
-- 讨论信号（为什么/能不能/是否应该/你看呢）先分析方案，确认后实施；验证、跑门、补记录、派发工作流、按既定计划推进这类自主可定的事直接做并报告结果，不拿来问用户。只有不可逆、有外部影响或用户明确保留决定权的操作需要授权。
+- 讨论信号（为什么/能不能/是否应该/你看呢）先分析方案，按统一流水线评审计划与实施；验证、跑门、补记录、派发工作流、按既定计划推进这类自主可定的事直接做并报告结果，不拿来问用户。只有用户本人操作才停下给步骤；其余按流水线与硬边界推进。
 - 语言/框架版本、架构、数据模型不得擅自改；重大决策（发布/回滚、部署入口与凭证、网络暴露、CI/CD 身份、数据迁移/删除、不可逆副作用）必须先由独立只读 reviewer 给出 APPROVE 或 CHANGES REQUIRED。
 - **计划账本（R10 核心）**：多步骤任务先建 todo；每项只含当前步可完成的内容，依赖后续活动的部分拆到后续任务。计划按行自上而下执行，验收只能依赖上方已完成行；需要域名、证书、生产数据、外部账号等下游产物时，把验收放到真正具备条件的阶段行。完成项必须写交付物、验证证据、边界/未执行项与重访触发，状态列禁止「已达成但未达成」混合叙述；禁止二级「遗留/待办总表」，过程记录就地写在行里。验收标准必须匹配实际工作流触发面：develop PR 不触发 CI 时不得写「PR CI 全绿」，改以手动 dispatch 或后续 master PR 为证据。
 - **后台子 agent 的真实边界（已实测）**：当前 harness 下只要还有 background job，主 turn 就保持运行态，终端显示 `Waiting for background jobs`；`task` pinned 与 eval `agent()` 未等待句柄都不能同时做到“后台运行 + 主进程非运行态”。但**中途主动提醒可行**：`bash` 的 `notify` 是助手侧 follow-up，`out://` 是会话内阶段总结，二者不等于用户侧通知。用户侧通知用 `cmux notify`（`cmux notify --help`：title/subtitle/body、`--desktop` 默认 true、Notifications panel/sidebar badge/pane ring）；已实测退出 0、返回通知 id，且用户确认收到。osascript 桌面通知也已实测收到，但它是通用 macOS 通知，不是 cmux 内通知。通知是执行动作，不释放 Turn 生命周期。要真正结束就不要留后台任务；禁止宣称已结束而实际仍在等待。
 - **子 agent 交互边界**：AI 不应靠自行发现通信能力。eval `agent()` 句柄提供 `.send()`；`agent://<id>` 可给活着的子 agent 发消息，`agent://<id>?progress` 是进度提示并让其继续等待，`agent://all` 仅广播。已观察到 `P38ReleaseOwner` 写入 `agent://Main` 请求决策、主 agent 写回后继续工作，所以遇到缺信息、需要复核或任务边界变化时，先双向交互，不要用“等完成结果不合格后再派一个新 agent”替代协作。派发时写明通信对象、等待条件和回传路径；能被后台并行处理的，不按顺序空等。
 - **主 agent 等待边界**：后台 job/agent 未结束时不得默认进入 `wait`；只有在当前没有其他可推进工作且必须等结果才能继续时才等待。其余情况先做可并行的文档、清理、本地检查或另一路取证，让结果通过 follow-up 回投；禁止因「还有 N 个后台任务」连续 `wait` 或把主流程停在 `Waiting for background jobs`。每轮交付至少给一条阶段小总结；需要用户操作时用 ask/通知机制，不需要用户操作时把可推进工作做完再结束该段。todo 必须随实际进度同步，结束前清空，不得跨轮残留已完成项。
 - **子 agent 间直接交互边界**：派发时必须写明同一任务内可通信的 agent id/角色、写集边界与回传对象；子 agent 之间用 `write agent://<id>`（或 `?progress`）直接询问、交换证据、移交子任务，不得退化成「主 agent 读取结果 → 再派新 agent」的线性循环。收到别的 agent 的请求时，按自己的角色能做的直接做；只有需要用户操作或跨写集变更时才走主 agent。主 agent 不居中转发可并行的 agent 间通信。
-- **问题发现即闭环（R3/R7/R28/R30）**：任何发现的问题（open PR/issue、CI 红、配置漂移、评审缺陷、工具残留等）必须在当前任务或明确归属的后续任务内闭环；不得用「非本次引入」当不修理由，也不得只记录后等用户判断。能自主修复、派发 worktree/agent、验证或关闭的就直接做；只有需要用户本人操作或用户明确保留决定权时才停下。重要决策（发布/回滚、安全边界、兼容破坏、CI/CD 身份、网络暴露、不可逆副作用）必须由至少两个独立 agent 并行评审并直接相互讨论，汇总结论后由主 agent 决策，禁止单人凭「哪个简单选哪个」拍板。修复发现的问题时不得以省事为由缩小范围或推迟处理。open PR/issue 不是终态；除非用户明确接受其长期保留，否则不得在有未闭环项时停止或宣称完成。
+- **问题发现即闭环（R3/R7/R28/R30）**：任何发现的问题（open PR/issue、CI 红、配置漂移、评审缺陷、工具残留等）必须在当前任务或明确归属的后续任务内闭环；不得用「非本次引入」当不修理由，也不得只记录后等用户判断。能自主修复、派发 worktree/agent、验证或关闭的就直接做；只有需要用户本人操作时停下给步骤。重要决策（发布/回滚、安全边界、兼容破坏、CI/CD 身份、网络暴露、不可逆副作用）必须由至少两个独立 agent 并行评审并直接相互讨论，汇总结论后由主 agent 决策，禁止单人凭「哪个简单选哪个」拍板。修复发现的问题时不得以省事为由缩小范围或推迟处理。open PR/issue 不是终态；除明确记录长期保留的决定外，不得在有未闭环项时停止或宣称完成。
 - **PR 是 agent 交互面**：实现 agent 可在独立 worktree/分支完成修复并开 PR，然后通过 `agent://` 告知主 agent 与其他 reviewer 正在审查；审查意见、补充证据和返工请求走同一 PR 与 agent 通道，不让主 agent 线性搬运。PR 未合并前，相关 agent 可直接围绕该 PR 交互；合并、CI、清理状态由负责交付的 agent 回传。
 
 ## 4. 代码与依赖（R8.5/R9/R12）
 
-- 项目一致性优先：先 grep 现有 ErrorCode、命名和服务模式，冲突时暂停确认。
+- 项目一致性优先：先 grep 现有 ErrorCode、命名和服务模式，冲突时按证据和独立评审定夺。
 - 语言按读者：用户内容中文；开源内容（代码、注释、日志、docs、README、提交信息、PR/issue/release notes）英文；AI 文件按用途，开源 AI 文件用英文；i18n 数据与原文照原样。
 - Clean Code 注释：公共 API Javadoc、复杂算法 Why、警示保留；解释代码做了什么、冗余、注释掉代码、TODO/FIXME 不留。Java 优先 `record`/`sealed class`/pattern matching，避免 Lombok；命名 PascalCase/camelCase/UPPER_SNAKE_CASE/全小写包。
 - OpenAPI：DTO/Response 与字段 `@Schema(description, example)`，校验注解齐全，`@ApiResponse` 带 content，错误响应独立示例，示例代码可达，版本不硬编码。可空键必须存在时加 `@JsonInclude(Include.ALWAYS)`，断言按键检查。
 - 代码禁用全限定类名（import 除外）；API key 不等于浏览器凭据，身份/凭据操作走 `WebSessionGuard`，密码变更撤销其他 refresh session 与全部 API key。
-- 新依赖先多维评估并获用户同意，优先 BOM/官方版本；升级以元数据为准、同批更新 techContext、成对验证 Spotless/google-java-format、同族版本单一来源、容器基础镜像按决策用 latest 但记 digest、wrapper 升级校验 checksum。依赖校验只钉进入产物的字节。
+- 新依赖先多维评估并有可复核证据，优先 BOM/官方版本；升级以元数据为准、同批更新 techContext、成对验证 Spotless/google-java-format、同族版本单一来源、容器基础镜像按决策用 latest 但记 digest、wrapper 升级校验 checksum。依赖校验只钉进入产物的字节。重大依赖决策走 R3 独立评审，不再等待用户逐次同意。
 - 编辑前完整读文件，编辑后诊断/编译/相关测试；`PUT N:` 替换、`PUT >N:` 插入，锚点落在代码而非 Javadoc；读写同一文件必须先读完再写。
 - 验证调用真实实现，不用正则/复制逻辑代替目标方法；库函数返回形态先看源码/javap 并断言。声明不等于执行：门必须挂进本地聚合任务并用故意失败证明会红；本地门用 `scripts/preflight.sh`，判据 `PREFLIGHT: green`；冷缓存才证明校验和完整。
 
@@ -106,4 +106,4 @@
 
 ## 9. 执行流程速查
 
-会话开始 → 读 memory-bank/SKILL_GRAPH → todo → 取证/复核 → 完整读文件 → 编辑 → 诊断/编译/相关测试 → 清理资源 → 更新记忆/计划 → 核对版本 → 按授权处理 Git → 汇报验证结果。
+会话开始 → 读 memory-bank/SKILL_GRAPH → todo → 计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR → 合并结束 → 清理资源、核对记忆/版本、汇报验证结果。

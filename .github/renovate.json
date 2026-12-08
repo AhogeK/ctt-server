@@ -36,5 +36,13 @@
       "enabled": false
     }
   ],
+  "regexManagers": [
+    {
+      "description": "The local preflight pins promtool by digest in a shell variable; keep it current with the same Renovate schedule as other images.",
+      "fileMatch": ["^scripts/preflight\\.sh$"],
+      "matchStrings": ["promtool_image=\"(?<depName>[^\"]+?)@(?<currentDigest>sha256:[a-f0-9]+)\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "ignorePaths": ["**/build/**", ".agents/**"]
 }

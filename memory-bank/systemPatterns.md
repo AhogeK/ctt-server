@@ -154,6 +154,11 @@ OAuth state 必须与 HttpOnly、SameSite Lax 的状态 Cookie 对齐；缺失/�
 
 PostgreSQL 用 `pg_hba.conf` 在服务内拒绝子网外客户端；Redis 没有等价能力（ACL 只限定命令/键/通道，`bind` 只选监听地址）⇒ 按 [ADR-0003](../docs/decisions/ADR-0003-redis-source-restriction.md) 不装来源白名单，靠绑定 + 口令 + 「路由器不转发入站」边界。任何新增到 `6379` 的路径（端口转发、路由、全局 IPv6、容器发布端口、迁机）都必须先装主机 nftables 白名单（非 UFW）并验证再放行——这是触发器，不是偏好。
 
+
+## 备份保留：成功备份才是保留单位
+
+pgBackRest 的本地仓库运行为 `postgres`，加密口令 `repo1-cipher-pass` 没有原生 pass-file 选项，因此口令只存 SOPS 生产载荷，由专用脚本原子写成 `root:postgres 0440` 的 include 文件；通用 `render.sh` 跳过该键，避免第二份明文。保留用 `repo1-retention-full-type=count` + `repo1-retention-full=3` + `expire-auto=n`：周更全量至少留 21 天，覆盖 14 天要求且能容忍一次失败；差异与 WAL 保留用默认值，不在备份之外手删。只有 `verify` 成功后才执行 `expire`，否则一次失败的全量会把最后一份可用备份删掉。`archive_command` 必须把 pgBackRest 的退出码原样交给 PostgreSQL，`archive_timeout=60` 给 5 分钟恢复点目标留出归档与重试余量。`check` 强制 WAL 切换但不是恢复证明；PITR 只能恢复到 `/var/lib/postgresql/ctt-pgbackrest-drill-*` scratch 集群，用 `archive_mode=off` 防止回写生产仓库，并核对 Flyway 版本、关键表行数与表数量。一次到点恢复的证据不能由命令退出码代替。
+
 ## 生产配置门禁与双载荷密钥
 
 `prod` profile 关闭 `springdoc.api-docs`/`swagger-ui`（`/v3/api-docs`、`/swagger-ui.html` 返回 404），CORS 只接受显式 https origin（`CORS_ALLOWED_ORIGINS`，回退 `FRONTEND_BASE_URL`），GitHub OAuth 与前端 URL 必填。`ProductionConfigurationGuard`（`@Profile("prod")`）把文档开关、CORS 占位/通配、OAuth 缺失、开发密钥四类缺项一次性列出并 exit 1；消息里的属性名用反引号，避免被日志掩码吞掉下一个词。密钥分两份载荷：`secrets.enc.yaml`（dev）与 `secrets.prod.enc.yaml`（prod），`render.sh --env` 选择；应用数据库凭据是 `DB_PASSWORD`（dev 与 `POSTGRES_PASSWORD` 同值，prod 为 `ctt_app`）。Redis 口令是实例级、与 db1 的另一服务共享，不能按环境拆分——轮换前必须协调该服务，或用 ACL 用户/独立实例（见 `docs/production-configuration.md`）。未知路径由 `NoResourceFoundException → 404 COMMON_002`，不得回落 500。
