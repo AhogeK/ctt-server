@@ -4,8 +4,8 @@
 #   sudo ./deploy/backup/install.sh --pgdata /var/lib/postgresql/19/main
 #
 # The PostgreSQL restart is deliberately not done here: a restart is a
-# production event and must be authorized and observed separately. This script
-# installs files, enables timers, and then prints the remaining commands.
+# production event requiring an observation window. This script installs
+# files, enables timers, and then prints the remaining commands.
 set -euo pipefail
 
 pgdata=""
