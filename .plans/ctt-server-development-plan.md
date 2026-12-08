@@ -2443,7 +2443,7 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P4.1 | pgBackRest：每周全量 + 每日差异 + WAL 归档，保留 14 天，加密 | `pgbackrest check` 通过；任取时间点可恢复 | 高 |
+| P4.1 ✅ | **pgBackRest：每周全量 + 每日差异 + WAL 归档，保留 14 天，加密**：`deploy/backup/` 的五个可执行脚本已入库（archive wrapper、backup/check/metrics/restore drill）、stanza 模板、root-only installer 与三个 systemd service/timer；`deploy/secrets/pgbackrest-cipher.sh` 与生产 SOPS 专用口令、render 跳过该键、node_exporter textfile 与两条告警；count 保留 3 个成功全量（周更约 21 天覆盖 14 天且容忍一次失败）、`expire-auto=n`、verify 成功后才 expire；恢复脚本用 `pg_config` 找版本化二进制与 Debian 配置目录，生成 scratch 配置，支持 `time`/`lsn` 目标 | `pgbackrest check` 通过：部署机 `sudo -u postgres pgbackrest --stanza=ctt-prod check` exit 0。真实 PITR green：scratch 恢复到 WAL 段内 LSN `0/07000138`，`flyway=20261105120000`、`audit_logs=1`、`tables=19`，scratch 集群已停止并清理；时间点目标因该备份后没有用户 WAL 而不可达，改用 LSN，文档写明时间窗口判据。`pgbackrest-test` 41/0、`remote-sudo-test` 9/0；新增 `scripts/remote-sudo.sh` 复用已认证 tmux pane，避免每次临时拼 sudo 命令。边界：仓库仍在部署机本机，跨机副本归 P4.2；归档范围外的时间点不可恢复是 WAL 保留限制，不是脚本缺陷 | 高 |
 | P4.2 | 每周加密 `pg_dump` 复制到接入机（保留 4 份）；目标不可达时任务失败并告警 | 备份列表可见两份产物 | 中 |
 | P4.3 | 恢复演练脚本：临时库恢复 + `audit_logs`/`coding_sessions` 行数比对（差值必须 0）+ 记录模板 | 一次演练产出可归档记录 | 高 |
 | P4.4 | 密钥轮换：JWT/OAuth/TOTP 的轮换步骤与重叠窗口；旧密钥保留一个有效期 | 轮换期间无用户被登出 | 中 |

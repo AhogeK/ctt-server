@@ -1,0 +1,11 @@
+[Unit]
+Description=pgBackRest full backup for ctt-prod
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+ExecStart=/usr/local/bin/ctt-pgbackrest-backup --type full
+Nice=10
+IOSchedulingClass=idle
