@@ -78,6 +78,17 @@ class JwtKeyRotationTest {
                 .hasStackTraceContaining("previous JWT key must be at least 32 characters");
     }
 
+    @Test
+    @DisplayName("Should ignore a blank previous signing key")
+    void shouldIgnoreBlankPreviousKey_whenConfigurationIsBound() {
+        assertThat(jwtProperties(CURRENT_KEY, "   ").previousSecretKey()).isBlank();
+
+        String token = token(encoder(PREVIOUS_KEY), Instant.now().plus(Duration.ofMinutes(5)));
+
+        assertThatThrownBy(() -> decoder(CURRENT_KEY, "   ").decode(token))
+                .isInstanceOf(JwtException.class);
+    }
+
     private JwtEncoder encoder(String secretKey) {
         return new JwtConfig(properties(jwtProperties(secretKey, null))).jwtEncoder();
     }

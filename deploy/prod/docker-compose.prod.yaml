@@ -20,10 +20,10 @@ name: ${COMPOSE_PROJECT_NAME:-ctt-prod}
 # before it starts, which is the failure we want — a production application that
 # silently fell back to a development credential is the one this guards against.
 secrets:
-  # The five a colour mounts come from the base file, which already points at
-  # `deploy/secrets/run` — the payload `render.sh --env prod` writes on this
-  # host, and the same one the observability stack reads. Only the two the base
-  # file never declared are added here.
+  # The seven a colour mounts come from the base file — five required plus the
+  # two optional overlap files — and already point at `deploy/secrets/run`, the
+  # payload `render.sh --env prod` writes on this host, and the same one the
+  # observability stack reads. Only the two the base file never declared are added here.
   #
   # Both are required by `ProductionConfigurationGuard` in the prod profile.
   # They join the production payload before the first release; without them the

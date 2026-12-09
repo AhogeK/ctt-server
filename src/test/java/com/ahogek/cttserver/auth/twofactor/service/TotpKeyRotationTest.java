@@ -58,6 +58,24 @@ class TotpKeyRotationTest {
                 .hasStackTraceContaining("previous TOTP encryption key must be valid base64");
     }
 
+    @Test
+    @DisplayName("Should ignore a blank previous encryption key")
+    void shouldIgnoreBlankPreviousKey_whenConfigurationIsBound() {
+        assertThat(properties(CURRENT_KEY, "   ")).isNotNull();
+
+        String stored = cipher(PREVIOUS_KEY, null).encrypt(SECRET);
+
+        assertThatThrownBy(() -> cipher(CURRENT_KEY, "   ").decrypt(stored))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("Should reject a short previous key at configuration time")
+    void shouldRejectShortPreviousKey_whenConfigurationIsBound() {
+        assertThatThrownBy(() -> properties(CURRENT_KEY, key("short")))
+                .hasStackTraceContaining("previous TOTP encryption key must decode to 32 bytes");
+    }
+
     private static String key(String value) {
         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }

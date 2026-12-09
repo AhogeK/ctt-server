@@ -18,9 +18,10 @@ angle-bracket placeholders; do not paste real key material into a shell history 
 | GitHub OAuth client secret | `GITHUB_CLIENT_SECRET` | none in the application | Only until in-flight authorization callbacks have finished. Active JWT and refresh sessions are unaffected. |
 | GitHub token encryption (separate rotation) | `OAUTH_TOKEN_ENCRYPTION_KEY` | none in the application | Re-encrypt all stored OAuth tokens with `TokenKeyRotationService` before retiring the old key. |
 
-Bad overlap configuration fails closed: a short JWT previous key or a malformed/non-32-byte TOTP
-previous key stops startup, and the production guard rejects any configured previous key that is
-blank, short, or carries a development literal. An absent overlap key is the normal steady state.
+Absent or blank overlap values are ignored; they are the normal steady state. A configured
+nonblank value must pass validation: a JWT key shorter than 32 characters, a TOTP value that is
+not base64 or does not decode to 32 bytes, and any development literal are rejected at startup
+(and by the production guard under the `prod` profile).
 
 ## Before starting
 
@@ -102,8 +103,9 @@ or overlap key is needed to keep active sessions valid.
 1. Create the new secret with the OAuth provider. If the provider permits two active secrets,
    register the new one before retiring the old one; otherwise do the switch at a quiet time.
 2. Set `GITHUB_CLIENT_SECRET` in `sops deploy/secrets/secrets.prod.enc.yaml`, render, and release.
-3. Run one new GitHub login end to end. Authorization callbacks that started before the switch may
-   need to be retried; existing users do not have to log in again.
+3. Run one new GitHub login end to end. A callback already in flight at cutover cannot be replayed:
+   the state parameter is consumed before the code exchange, so that user must restart the login
+   flow. Existing users do not have to log in again.
 
 `OAUTH_TOKEN_ENCRYPTION_KEY` is different: it encrypts stored GitHub tokens and has no runtime
 fallback. To rotate it, construct an `AesGcmTokenEncryptor` for each key and call
@@ -132,12 +134,14 @@ keys.
 ## Verification checklist
 
 ```bash
-# no secret value appears in a container environment (empty output expected)
-docker inspect ctt-app-<colour> --format '{{json .Config.Env}}' |
-  grep -E 'JWT_SECRET_KEY|JWT_PREVIOUS_SECRET_KEY|TOTP_ENCRYPTION_KEY|TOTP_PREVIOUS_ENCRYPTION_KEY|GITHUB_CLIENT_SECRET' || true
+for container in ctt-prod-app-blue ctt-prod-app-green; do
+  # no secret value appears in a container environment (empty output expected)
+  docker inspect "$container" --format '{{json .Config.Env}}' |
+    grep -E 'JWT_SECRET_KEY|JWT_PREVIOUS_SECRET_KEY|TOTP_ENCRYPTION_KEY|TOTP_PREVIOUS_ENCRYPTION_KEY|GITHUB_CLIENT_SECRET' || true
 
-# overlap files exist and keep the rendered mode
-docker exec ctt-app-<colour> ls -l /run/secrets/JWT_PREVIOUS_SECRET_KEY /run/secrets/TOTP_PREVIOUS_ENCRYPTION_KEY
+  # overlap files exist and keep the rendered mode
+  docker exec "$container" ls -l /run/secrets/JWT_PREVIOUS_SECRET_KEY /run/secrets/TOTP_PREVIOUS_ENCRYPTION_KEY
+done
 
 # the production guard accepted the rendered configuration
 journalctl -u <service> | grep 'Production configuration accepted'
