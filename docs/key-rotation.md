@@ -146,8 +146,10 @@ done
 # the production guard accepted the rendered configuration
 journalctl -u <service> | grep 'Production configuration accepted'
 
-# readiness on the loopback management port
-curl -fsS http://127.0.0.1:8081/actuator/health/readiness
+# readiness on both loopback management ports; after --next the active colour can be blue or green
+for port in 8081 8082; do
+  curl -fsS "http://127.0.0.1:${port}/actuator/health/readiness"
+done
 ```
 
 The rotation is complete only when the protected endpoint returns `200` for both a pre-cutover
