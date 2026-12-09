@@ -16,6 +16,8 @@
 1c2b90e19b7ec209583beeb3901ce3574e132152:src/test/java/com/ahogek/cttserver/common/config/ProductionConfigurationGuardTest.java:generic-api-key:19
 1c2b90e19b7ec209583beeb3901ce3574e132152:src/test/java/com/ahogek/cttserver/common/config/ProductionConfigurationGuardTest.java:generic-api-key:34
 1c2b90e19b7ec209583beeb3901ce3574e132152:src/test/java/com/ahogek/cttserver/common/config/ProductionConfigurationGuardTest.java:generic-api-key:35
+2118fa77f18998b26427f72c13f621075a876968:src/test/java/com/ahogek/cttserver/auth/twofactor/service/TotpKeyRotationTest.java:generic-api-key:21
+2118fa77f18998b26427f72c13f621075a876968:src/test/java/com/ahogek/cttserver/auth/config/JwtKeyRotationTest.java:generic-api-key:32
 445350e99ece491b4f724dee2d28c6c16f6613b2:docs/plans/2026-05-02-terms-acceptance.md:generic-api-key:31
 445350e99ece491b4f724dee2d28c6c16f6613b2:docs/plans/2026-05-02-terms-acceptance.md:generic-api-key:32
 4b02ac5090583340b38f68ca9030cbe5d2006b29:docs/plans/2026-05-02-terms-acceptance.md:generic-api-key:31

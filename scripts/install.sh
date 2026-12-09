@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
-# Install or upgrade the two binaries this repository's operational tooling
-# needs — cosign (signature verification for published images) and sops
-# (secret payload rendering) — into a per-user directory, without sudo.
+# Install or upgrade the three binaries this repository's operational tooling
+# needs — cosign (signature verification for published images), sops
+# (secret payload rendering) and age (encryption of off-site database dumps) —
+# into a per-user directory, without sudo.
 #
 # Why a script instead of "download the tarball": the deployment documentation
 # tells an operator to install cosign from the release page by hand, and that is
@@ -11,14 +12,19 @@
 # architecture is guessed from the wrong `uname`, and the checksum is skipped
 # because the file that carries it has a different name per project. This
 # script resolves the name from a table, verifies the digest against the file
-# the project publishes, installs atomically, and proves the result by running
-# the binary's own `--version`.
+# the project publishes — or against a pinned digest where the project publishes
+# no checksums manifest, as age does — installs atomically, and proves the
+# result by running each binary's own `--version`.
+#
+# age arrives as a tar archive. v1.4.0 uses the top-level member `age/age`;
+# the archive's digest is pinned in the helper table because the release has
+# `.proof` files but no checksums manifest.
 #
 # Usage:
-#   scripts/install.sh                     # both tools, default versions
-#   scripts/install.sh --tool cosign       # one tool
-#   scripts/install.sh --version v2.6.0    # pin another release
-#   scripts/install.sh --verify-only       # check what is installed, download nothing
+#   scripts/install.sh                              # all three tools, defaults
+#   scripts/install.sh --tool cosign                # one tool: cosign, sops or age
+#   scripts/install.sh --tool sops --version v3.13.3 # pin another release
+#   scripts/install.sh --verify-only                # check installed, download nothing
 #
 # Exit codes: 0 success, 1 usage or platform error, 2 verification failure.
 
@@ -65,15 +71,15 @@ while [ $# -gt 0 ]; do
 done
 
 case "$tool" in
-  all | cosign | sops) ;;
-  *) fail "--tool must be all, cosign or sops" ;;
+  all | age | cosign | sops) ;;
+  *) fail "--tool must be all, age, cosign or sops" ;;
 esac
 
-# One --version would be applied to both tools, and they do not share a version
-# line: cosign is v2.6.0, sops is v3.13.3. Refusing is kinder than downloading a
-# release that never existed.
+# One --version would be applied to all three tools, and they do not share a
+# version line: cosign is v2.6.0, sops is v3.13.3, age is v1.4.0. Refusing is
+# kinder than downloading a release that never existed.
 if [ -n "$version" ] && [ "$tool" = all ]; then
-  fail '--version needs --tool: cosign and sops do not share a version'
+  fail '--version needs --tool: age, cosign and sops do not share a version'
 fi
 
 os=$(detect_os "$(uname -s)") || fail "cannot map $(uname -s) to a release asset"
@@ -108,12 +114,19 @@ verify_one() {
 }
 
 install_one() {
-  local name=$1 wanted=$2 repository asset checksums_file asset_digest actual_digest
-  local workdir target staged
+  local name=$1 wanted=$2 repository asset checksums_file expected_digest actual_digest
+  local workdir target staged member
 
   repository=$(tool_repository "$name") || fail "unknown tool: $name"
   asset=$(asset_name "$name" "$wanted" "$os" "$arch")
-  checksums_file=$(checksums_name "$name" "$wanted")
+  member=''
+  if [ "$name" = age ]; then
+    # age publishes no checksums manifest, so the helper pins the archive
+    # digest. Its release asset is an archive, hence the binary member below.
+    member="age/age"
+  else
+    checksums_file=$(checksums_name "$name" "$wanted")
+  fi
 
   if [ -x "${prefix}/${name}" ] && same_version "$wanted" "$(reported_version "$name" "${prefix}/${name}")"; then
     printf '%-7s already at %s (%s), nothing to do\n' "$name" "$wanted" "${prefix}/${name}"
@@ -129,7 +142,7 @@ install_one() {
     printf '%-7s replacing %s with the pinned %s\n' "$name" "$present" "$wanted"
   fi
   workdir=$(mktemp -d)
-  # The download and the checksums file both live and die inside this directory:
+  # The download and, where published, the checksums file both live and die here:
   # a partial download must never be able to become the installed binary. The
   # removal is registered with the process-wide trap above, not with a RETURN
   # trap, because every failure path leaves through `exit`.
@@ -140,16 +153,21 @@ install_one() {
     --output "${workdir}/${asset}" \
     "$(release_url "$repository" "$wanted" "$asset")" ||
     fail "download failed: $(release_url "$repository" "$wanted" "$asset")"
-  curl --fail --silent --show-error --location \
-    --output "${workdir}/${checksums_file}" \
-    "$(release_url "$repository" "$wanted" "$checksums_file")" ||
-    fail "checksums download failed: $checksums_file"
 
-  asset_digest=$(pick_checksum "${workdir}/${checksums_file}" "$asset") ||
-    fail "no usable checksum for ${asset} in ${checksums_file}"
+  if [ -n "$member" ]; then
+    expected_digest=$(asset_digest "$name" "$wanted" "$os" "$arch") ||
+      fail "no pinned digest for $name $wanted on $os/$arch"
+  else
+    curl --fail --silent --show-error --location \
+      --output "${workdir}/${checksums_file}" \
+      "$(release_url "$repository" "$wanted" "$checksums_file")" ||
+      fail "checksums download failed: $checksums_file"
+    expected_digest=$(pick_checksum "${workdir}/${checksums_file}" "$asset") ||
+      fail "no usable checksum for ${asset} in ${checksums_file}"
+  fi
   actual_digest=$(sha256_of "${workdir}/${asset}") || fail "cannot hash ${asset}"
-  if [ "$asset_digest" != "$actual_digest" ]; then
-    fail "checksum mismatch for ${asset}: published ${asset_digest}, downloaded ${actual_digest}"
+  if [ "$expected_digest" != "$actual_digest" ]; then
+    fail "checksum mismatch for ${asset}: published ${expected_digest}, downloaded ${actual_digest}"
   fi
 
   mkdir -p "$prefix"
@@ -159,7 +177,16 @@ install_one() {
   # working one used to be; `mv` inside one directory is an atomic rename, and
   # the staged name cannot equal `${name}`, so a leftover is visible.
   staged="${target}.new.$$"
-  cp "${workdir}/${asset}" "$staged" || fail "cannot write $staged"
+  if [ -n "$member" ]; then
+    # Extract only the binary named by the pinned version: other archive members
+    # are neither needed nor trustworthy as install candidates.
+    mkdir -p "${workdir}/unpacked" || fail "cannot create extraction directory"
+    tar -xzf "${workdir}/${asset}" -C "${workdir}/unpacked" "$member" ||
+      fail "cannot extract $member from $asset"
+    cp "${workdir}/unpacked/${member}" "$staged" || fail "cannot write $staged"
+  else
+    cp "${workdir}/${asset}" "$staged" || fail "cannot write $staged"
+  fi
   chmod 0755 "$staged" || fail "cannot make $staged executable"
   mv -f "$staged" "$target" || fail "cannot install to $target"
   printf '%-7s installed %s (%s)\n' "$name" "$target" "$wanted"
@@ -171,7 +198,7 @@ install_one() {
 }
 
 status=0
-for name in cosign sops; do
+for name in cosign sops age; do
   case "$tool" in
     all) ;;
     "$name") ;;
@@ -187,9 +214,9 @@ for name in cosign sops; do
 done
 
 
-# The default prefix is not on PATH anywhere, and deploy/secrets/render.sh calls
-# `sops` bare: without this line an operator installs correctly and the next
-# command the runbook names fails with "command not found".
+# The default prefix is not on PATH on a stock machine; the repository's
+# render scripts call `sops` bare. Without this line an operator installs
+# correctly and the next runbook command fails with "command not found".
 case ":${PATH}:" in
   *":${prefix}:"*) ;;
   *) printf 'note: %s is not on PATH. Add it with: export PATH="%s:%s"\n' "$prefix" "$prefix" "\$PATH" ;;

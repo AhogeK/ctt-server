@@ -51,8 +51,15 @@ install -o root -g root -m 0755 "$script_dir/bin/pgbackrest-archive-push" /usr/l
 for name in backup check metrics restore-drill; do
   install -o root -g root -m 0755 "$script_dir/bin/$name.sh" "/usr/local/bin/ctt-pgbackrest-$name"
 done
+
+install -d -o root -g root -m 0755 /usr/local/templates
+install -o root -g root -m 0644 "$script_dir/templates/restore-drill-record.md.example" /usr/local/templates/restore-drill-record.md.example
 for unit in "$script_dir"/systemd/*; do
-  install -o root -g root -m 0644 "$unit" "/etc/systemd/system/$(basename "$unit")"
+  name=$(basename "$unit")
+  case "$name" in
+    ctt-pg-dump-offsite.*) continue ;;
+  esac
+  install -o root -g root -m 0644 "$unit" "/etc/systemd/system/$name"
 done
 
 version=${pgdata#/var/lib/postgresql/}
@@ -73,4 +80,5 @@ Remaining steps:
   5. sudo -u postgres pgbackrest --stanza=ctt-prod --type=full backup
   6. sudo -u postgres pgbackrest --stanza=ctt-prod verify --output=text
   7. sudo systemctl enable --now pgbackrest-full.timer pgbackrest-diff.timer pgbackrest-check.timer
+  8. Install the offsite producer as the deployment user (see docs/pgbackrest.md); the root installer deliberately skips its user-level timer.
 EOF

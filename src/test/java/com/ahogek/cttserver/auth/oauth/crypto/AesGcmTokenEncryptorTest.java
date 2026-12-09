@@ -34,7 +34,8 @@ class AesGcmTokenEncryptorTest {
                         "test-issuer",
                         Duration.ofMinutes(15),
                         Duration.ofDays(14),
-                        Duration.ofDays(30));
+                        Duration.ofDays(30),
+                        null);
         SecurityProperties.PasswordProperties password =
                 new SecurityProperties.PasswordProperties(
                         12, 5, Duration.ofMinutes(30), 900, Duration.ofHours(720), "DB");

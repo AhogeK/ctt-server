@@ -69,7 +69,7 @@ mkdir -p "$tmp/rendered"
 # one names those keys, the other the files a container mounts and therefore
 # must exist even before the payload has a value.
 RENDER_ELSEWHERE="FRP_TOKEN,PGBACKREST_REPO1_CIPHER_PASS" \
-ALWAYS_RENDER="TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID" \
+ALWAYS_RENDER="TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,JWT_PREVIOUS_SECRET_KEY,TOTP_PREVIOUS_ENCRYPTION_KEY" \
 python3 -c '
 import json, os, pathlib, sys
 

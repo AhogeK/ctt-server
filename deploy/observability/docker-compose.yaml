@@ -202,12 +202,17 @@ services:
       - --path.rootfs=/host
       - --web.listen-address=127.0.0.1:9100
       - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+      - --collector.textfile.directory=/var/lib/ctt-offsite/textfile_collector
     volumes:
       - /:/host:ro,rslave
       # pgBackRest writes status and backup-age metrics here as postgres. The
       # rootfs bind above is read-only, so the textfile directory needs its own
       # read-only mount for node_exporter to see the files written on the host.
       - /var/lib/node_exporter/textfile_collector:/var/lib/node_exporter/textfile_collector:ro
+      # The offsite producer runs as the deployment user, which cannot write
+      # the postgres-owned pgBackRest directory. node_exporter accepts the
+      # flag repeatedly, so the user-owned directory is mounted separately.
+      - ${CTT_OFFSITE_METRICS_DIR:?set CTT_OFFSITE_METRICS_DIR in the host-local env}:/var/lib/ctt-offsite/textfile_collector:ro
     mem_limit: 128m
     cpus: 0.3
 

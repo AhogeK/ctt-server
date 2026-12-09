@@ -1175,7 +1175,15 @@ async function refreshAccessToken() {
 - **Configure CORS restrictively**: Never use wildcard origins with `allowCredentials=true`.
 - **Backup encryption keys**: Loss of `OAUTH_TOKEN_ENCRYPTION_KEY` makes all stored OAuth tokens unrecoverable.
 
----
+### Operational identifiers in repository history
+
+Earlier commits and pull-request refs in this public repository contained deployment locator facts:
+an access-host address, operator home-directory paths, and notification chat identifiers. They are
+treated as disclosed. Current branch tips are sanitized, and new commits must keep these values in
+host-local untracked configuration or private operational records. The published history was not
+rewritten: public PR refs, pull-request timelines, CI provenance and existing clones would still
+expose the values, while a rewrite would invalidate commit SHAs and audit trails. If continued
+confidentiality matters, rotate or retire the affected identifiers outside the repository.
 
 ## Related Documentation
 

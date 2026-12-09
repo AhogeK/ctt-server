@@ -36,6 +36,10 @@ secrets:
     file: deploy/secrets/run/DB_PASSWORD
   jwt_secret_key:
     file: deploy/secrets/run/JWT_SECRET_KEY
+  jwt_previous_secret_key:
+    file: deploy/secrets/run/JWT_PREVIOUS_SECRET_KEY
+  totp_previous_encryption_key:
+    file: deploy/secrets/run/TOTP_PREVIOUS_ENCRYPTION_KEY
   oauth_token_encryption_key:
     file: deploy/secrets/run/OAUTH_TOKEN_ENCRYPTION_KEY
   grafana_admin_password:
@@ -103,6 +107,10 @@ services:
         target: REDIS_PASSWORD
       - source: jwt_secret_key
         target: JWT_SECRET_KEY
+      - source: jwt_previous_secret_key
+        target: JWT_PREVIOUS_SECRET_KEY
+      - source: totp_previous_encryption_key
+        target: TOTP_PREVIOUS_ENCRYPTION_KEY
       - source: oauth_token_encryption_key
         target: OAUTH_TOKEN_ENCRYPTION_KEY
       - source: resend_api_key

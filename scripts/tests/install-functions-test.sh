@@ -74,19 +74,29 @@ assert_eq 'sops on darwin/arm64' 'sops-v3.13.3.darwin.arm64' "$(asset_name sops 
 assert_eq 'sops on linux/amd64' 'sops-v3.13.3.linux.amd64' "$(asset_name sops v3.13.3 linux amd64)"
 assert_eq 'sops accepts a version without the v' 'sops-v3.13.3.linux.arm64' "$(asset_name sops 3.13.3 linux arm64)"
 assert_fails 'an unknown tool has no asset' asset_name kubectl v1.0 linux amd64
+assert_eq 'age on linux/amd64 is a tar archive' 'age-v1.4.0-linux-amd64.tar.gz' "$(asset_name age v1.4.0 linux amd64)"
+assert_eq 'age on darwin/arm64 is a tar archive' 'age-v1.4.0-darwin-arm64.tar.gz' "$(asset_name age v1.4.0 darwin arm64)"
 
 assert_eq 'cosign checksums file' 'cosign_checksums.txt' "$(checksums_name cosign v2.6.0)"
 assert_eq 'sops checksums file' 'sops-v3.13.3.checksums.txt' "$(checksums_name sops v3.13.3)"
 assert_fails 'an unknown tool has no checksums file' checksums_name kubectl v1.0
+assert_fails 'age has no published checksums manifest' checksums_name age v1.4.0
+assert_eq 'age linux/amd64 digest is pinned' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' "$(asset_digest age v1.4.0 linux amd64)"
+assert_eq 'age linux/arm64 digest is pinned' '2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436' "$(asset_digest age v1.4.0 linux arm64)"
+assert_eq 'age darwin/amd64 digest is pinned' '1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade' "$(asset_digest age v1.4.0 darwin amd64)"
+assert_eq 'age darwin/arm64 digest is pinned' '4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876' "$(asset_digest age v1.4.0 darwin arm64)"
 
 assert_eq 'cosign lives in sigstore/cosign' 'sigstore/cosign' "$(tool_repository cosign)"
 assert_eq 'sops lives in getsops/sops' 'getsops/sops' "$(tool_repository sops)"
 assert_fails 'an unknown tool has no repository' tool_repository kubectl
+assert_eq 'age lives in FiloSottile/age' 'FiloSottile/age' "$(tool_repository age)"
 
 # The pins are what operators get by default; a silent bump here would move
 # every deployment without a reviewed change.
 assert_eq 'the pinned cosign is v2.6.0' 'v2.6.0' "$(tool_default_version cosign)"
 assert_eq 'the pinned sops is v3.13.3' 'v3.13.3' "$(tool_default_version sops)"
+assert_eq 'the pinned age is v1.4.0' 'v1.4.0' "$(tool_default_version age)"
+assert_eq 'age takes a version flag' '--version' "$(version_command age)"
 assert_fails 'an unknown tool has no pinned version' tool_default_version kubectl
 
 assert_eq 'release url' \

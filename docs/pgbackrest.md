@@ -88,6 +88,50 @@ through node_exporter:
 after ten minutes. Both use `stanza="ctt-prod"`; changing the stanza name means
 changing the rules, tests and dashboard queries together.
 
+## Offsite encrypted dump
+
+A weekly systemd unit streams the production database through `pg_dump` into
+`age` and sends the ciphertext to the access host. `pipefail` makes a failure in
+any stage fail the unit, and no plaintext dump is written on either host. Four
+verified copies are retained. If the target is unreachable or the receiver
+rejects the upload, the unit fails and publishes
+`ctt_offsite_dump_status{artifact="offsite"} 0`; a failed run never leaves the
+previous green sample in place.
+
+The backup identity is dedicated to this job and is not a SOPS recipient. Its
+public key is committed in `deploy/backup/keys/pg-dump-offsite.age.pub`; the
+private key stays offline on the operator's recovery machine and is present on
+neither the deployment host nor the access host. The receiver stages the
+upload, computes SHA-256 against the digest sent by the sender, writes a
+`.sha256` sidecar, and moves the ciphertext and sidecar into place only after
+they match. Pruning to four copies happens after that verified publish, never
+on a failure path. The digest proves transfer integrity only: recoverability is
+proved by a later restore drill from the decrypted copy.
+
+The sender uses a dedicated SSH key whose access-side `authorized_keys` entry
+runs a forced receiver command, not a shell. The entry also pins the deploy
+host's egress address with `from="<address>"`, disables PTY and all forwarding,
+and points to a fixed receiver root. The sender uses `BatchMode=yes`, strict
+checking against a pinned `known_hosts` file, no agent forwarding and cleared
+forwardings. The access account is least privileged and is not root.
+
+The producer is a user-level systemd service and timer, not a root unit. After
+installing `age` with `scripts/install.sh --tool age`, install the producer,
+list helper, shared helper and pinned public key under the deployment user's
+`~/.local` directories, install both `deploy/backup/systemd/ctt-pg-dump-offsite.*`
+files under `~/.config/systemd/user`, then run
+`systemctl --user daemon-reload` and `systemctl --user enable --now ctt-pg-dump-offsite.timer`.
+Create `~/.config/ctt-backup/SSH_HOST` containing only the access host address
+and the user-owned metrics directory used by the Compose mount before
+recreating `node-exporter`; set `CTT_OFFSITE_METRICS_DIR` in the host-local
+Compose environment to that directory. The root pgBackRest installer
+deliberately skips these user units. Neither the address nor the directory is
+stored in the repository: tests use a documentation-only address, and both
+scripts accept `--ssh-host` overrides for diagnostics.
+
+Use `deploy/backup/bin/list-backups.sh` to see both layers; the runbook shows
+the output shape in [Backups and restore](ops-runbook.md#backups-and-restore).
+
 ## Restoring
 
 A restore is a drill on a scratch cluster, never on production. The target data
@@ -113,6 +157,38 @@ sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
   --expect-session-rows 0 --expect-tables 19 \
   --expect-table-list /path/to/expected-tables.txt
 ```
+
+To make a drill archiveable, add `--compare-counts`. The script reads
+`audit_logs` and `coding_sessions` counts from the live database and from the
+restored scratch cluster, computes each delta as restored minus live, and fails
+when either delta is not zero. It writes a record from
+`deploy/backup/templates/restore-drill-record.md.example` with a red or green
+verdict, both counts, both deltas, the target and the cleanup state. Pass
+`--record FILE` for the archive location; without it the default is
+`.omp/acceptance/<UTC-date>/p4-3-restore-drill.md` relative to the working
+directory. `--live-db`, `--restored-db` and `--record-template` override the
+defaults when a host uses different database names or a local template.
+
+```bash
+sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-$(date -u +%Y%m%dT%H%M%SZ) \
+  --target-type lsn --target '0/07000138' --yes \
+  --compare-counts --record /path/to/archive/restore-drill.md
+```
+
+Keep the record outside `docs/`: it contains the scratch data directory and
+other deployment-side paths. `--record` is a base name: each run writes an
+append-only `<base>-<verdict>-<UTC timestamp>.md` file, with a numeric suffix
+if the same second repeats. For example, `--record /path/to/archive/restore-drill.md`
+writes `/path/to/archive/restore-drill-green-20261209T123456Z.md` on success.
+Red and green records never overwrite each other or an earlier run, and the
+script prints the final `record written to ...` path. A non-zero delta writes a
+red record and exits non-zero; a zero delta writes a green record. Both paths
+stop the scratch cluster and remove the temporary socket through the script's
+exit trap; the restored data directory itself is left for inspection and must
+be deleted by the operator after filing the record. Never treat a drill as
+successful from the exit status alone if no record path was printed or the
+green record shows a non-zero delta.
 
 The expected values are optional; when supplied, a mismatch fails the drill
 after the scratch cluster is stopped. The expected table-list file contains
@@ -148,6 +224,9 @@ command text.
 ## Boundaries
 
 The pgBackRest repository is on the deployment host, so it does not survive
-loss of that host. The encrypted `pg_dump` copy to the access host (P4.2) is the
-off-host layer. Backups contain audit rows and encrypted OAuth/TOTP material,
-so treat the repository and any copy as secret-bearing.
+loss of that host. The encrypted `pg_dump` copies on the access host are the
+off-host layer: four weekly ciphertexts with about 28 days of lifetime before
+the oldest is pruned. Dumps include audit rows and encrypted OAuth/TOTP
+material, so the repository and every copy are secret-bearing. Pruning happens
+only after a new copy has been verified and published, and only the offline
+recovery-key holder can decrypt a copy.
