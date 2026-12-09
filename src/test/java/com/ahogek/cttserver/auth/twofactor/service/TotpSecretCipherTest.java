@@ -28,7 +28,8 @@ class TotpSecretCipherTest {
                             Duration.ofMinutes(10),
                             Duration.ofMinutes(5),
                             Duration.ofMinutes(10),
-                            10));
+                            10,
+                            null));
 
     @Test
     @DisplayName("Should round-trip a secret")

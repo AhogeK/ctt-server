@@ -11,7 +11,9 @@ import com.ahogek.cttserver.mail.entity.MailOutbox;
 import com.ahogek.cttserver.mail.enums.MailOutboxStatus;
 import com.ahogek.cttserver.mail.repository.MailOutboxRepository;
 
-import jakarta.mail.MessagingException;
+import jakarta.mail.Address;
+import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.InternetAddress;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,16 +24,25 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.mail.MailSendException;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -107,7 +118,7 @@ class MailOutboxProcessorTest {
             outbox.setRetryCount(0);
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("SMTP error")).when(mailDispatcher).dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
 
             Instant expectedRetryTime = Instant.now().plusSeconds(60);
             when(retryStrategy.calculateNextRetryTime(0)).thenReturn(expectedRetryTime);
@@ -122,7 +133,7 @@ class MailOutboxProcessorTest {
 
             assertThat(saved.getStatus()).isEqualTo(MailOutboxStatus.FAILED);
             assertThat(saved.getRetryCount()).isEqualTo(1);
-            assertThat(saved.getLastError()).isEqualTo("SMTP error");
+            assertThat(saved.getLastError()).isEqualTo("450 temporary");
             assertThat(saved.getNextRetryAt()).isEqualTo(expectedRetryTime);
 
             verify(auditLogService)
@@ -141,7 +152,7 @@ class MailOutboxProcessorTest {
             MailOutbox outbox = createPendingOutbox();
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("SMTP error")).when(mailDispatcher).dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
             when(retryStrategy.calculateNextRetryTime(0)).thenReturn(Instant.now().plusSeconds(60));
 
             processor.processSingleMessage(outbox);
@@ -157,7 +168,7 @@ class MailOutboxProcessorTest {
             outbox.setRetryCount(2);
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("SMTP error")).when(mailDispatcher).dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
 
             Instant expectedRetryTime = Instant.now().plusSeconds(120);
             when(retryStrategy.calculateNextRetryTime(2)).thenReturn(expectedRetryTime);
@@ -183,7 +194,7 @@ class MailOutboxProcessorTest {
             outbox.setMaxRetries(MAX_ATTEMPTS);
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("SMTP error")).when(mailDispatcher).dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
             when(retryStrategy.calculateNextRetryTime(MAX_ATTEMPTS - 1))
                     .thenReturn(Instant.now().plusSeconds(60));
 
@@ -276,9 +287,7 @@ class MailOutboxProcessorTest {
             outbox.setMaxRetries(5);
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("Connection timeout"))
-                    .when(mailDispatcher)
-                    .dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
             when(retryStrategy.calculateNextRetryTime(1))
                     .thenReturn(Instant.now().plusSeconds(120));
 
@@ -307,9 +316,7 @@ class MailOutboxProcessorTest {
             MailOutbox outbox = createPendingOutbox();
             when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
-            doThrow(new MessagingException("user@example.com SMTP error"))
-                    .when(mailDispatcher)
-                    .dispatch(any());
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
             when(retryStrategy.calculateNextRetryTime(0)).thenReturn(Instant.now().plusSeconds(60));
 
             // When
@@ -333,6 +340,167 @@ class MailOutboxProcessorTest {
         }
     }
 
+    @Nested
+    @DisplayName("Provider failure taxonomy")
+    class ProviderFailureTaxonomyTests {
+
+        @Test
+        @DisplayName("should cancel without retry on SMTP 5xx")
+        void shouldCancelWithoutRetry_whenSmtp5xx() throws Exception {
+            MailOutbox outbox = createPendingOutbox();
+            when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
+            when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
+            doThrow(permanentFailure(550)).when(mailDispatcher).dispatch(any());
+
+            Logger logger = (Logger) LoggerFactory.getLogger(MailOutboxProcessor.class);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                processor.processSingleMessage(outbox);
+            } finally {
+                logger.detachAppender(appender);
+                appender.stop();
+            }
+
+            verify(mailDispatcher).dispatch(any());
+            verify(retryStrategy, never()).calculateNextRetryTime(anyInt());
+            verify(outboxRepository).save(outboxCaptor.capture());
+            MailOutbox saved = outboxCaptor.getValue();
+            assertThat(saved.getStatus()).isEqualTo(MailOutboxStatus.CANCELLED);
+            assertThat(saved.getRetryCount()).isEqualTo(1);
+            assertThat(saved.getLastError()).isEqualTo("550 permanent");
+            verify(auditLogService)
+                    .log(
+                            eq(outbox.getBizId()),
+                            eq(AuditAction.MAIL_DELIVERY_FAILED),
+                            eq(ResourceType.MAIL_OUTBOX),
+                            eq(outbox.getId().toString()),
+                            eq(SecuritySeverity.WARNING),
+                            any(AuditDetails.class));
+            assertThat(appender.list)
+                    .anySatisfy(
+                            event -> {
+                                Map<String, String> fields =
+                                        event.getKeyValuePairs().stream()
+                                                .collect(
+                                                        Collectors.toMap(
+                                                                pair -> pair.key,
+                                                                pair ->
+                                                                        String.valueOf(
+                                                                                pair.value)));
+                                assertThat(fields)
+                                        .containsEntry("smtp_status_code", "550")
+                                        .containsEntry("failure_class", "permanent");
+                            });
+        }
+
+        @Test
+        @DisplayName("should attempt a rejected address exactly once")
+        void shouldAttemptBadAddressOnce_whenProviderRejectsRecipient() throws Exception {
+            MailOutbox outbox = createPendingOutbox();
+            when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
+            when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
+            doThrow(badAddressFailure()).when(mailDispatcher).dispatch(any());
+
+            processor.processSingleMessage(outbox);
+
+            verify(mailDispatcher).dispatch(any());
+            verify(retryStrategy, never()).calculateNextRetryTime(anyInt());
+            verify(outboxRepository).save(outboxCaptor.capture());
+            assertThat(outboxCaptor.getValue().getStatus()).isEqualTo(MailOutboxStatus.CANCELLED);
+            assertThat(outboxCaptor.getValue().getLastError()).isEqualTo("550 permanent");
+        }
+
+        @Test
+        @DisplayName("should schedule bounded backoff on SMTP 4xx")
+        void shouldScheduleBackoff_whenSmtp4xx() throws Exception {
+            MailOutbox outbox = createPendingOutbox();
+            when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
+            when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
+            Instant nextRetry = Instant.now().plusSeconds(60);
+            when(retryStrategy.calculateNextRetryTime(0)).thenReturn(nextRetry);
+
+            processor.processSingleMessage(outbox);
+
+            verify(retryStrategy).calculateNextRetryTime(0);
+            verify(outboxRepository).save(outboxCaptor.capture());
+            assertThat(outboxCaptor.getValue().getStatus()).isEqualTo(MailOutboxStatus.FAILED);
+            assertThat(outboxCaptor.getValue().getNextRetryAt()).isEqualTo(nextRetry);
+            assertThat(outboxCaptor.getValue().getLastError()).isEqualTo("450 temporary");
+        }
+
+        @Test
+        @DisplayName("should log the provider status code as structured fields")
+        void shouldLogStatusCode_whenSmtp4xx() throws Exception {
+            MailOutbox outbox = createPendingOutbox();
+            when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
+            when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
+            doThrow(temporaryFailure()).when(mailDispatcher).dispatch(any());
+            when(retryStrategy.calculateNextRetryTime(0)).thenReturn(Instant.now().plusSeconds(60));
+
+            Logger logger = (Logger) LoggerFactory.getLogger(MailOutboxProcessor.class);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                processor.processSingleMessage(outbox);
+            } finally {
+                logger.detachAppender(appender);
+                appender.stop();
+            }
+
+            assertThat(appender.list)
+                    .anySatisfy(
+                            event -> {
+                                Map<String, String> fields =
+                                        event.getKeyValuePairs().stream()
+                                                .collect(
+                                                        Collectors.toMap(
+                                                                pair -> pair.key,
+                                                                pair ->
+                                                                        String.valueOf(
+                                                                                pair.value)));
+                                assertThat(fields)
+                                        .containsEntry("smtp_status_code", "450")
+                                        .containsEntry("failure_class", "temporary");
+                            });
+        }
+
+        @Test
+        @DisplayName("should never log or persist raw provider error text")
+        void shouldNotLeakProviderText_whenDeliveryFails(CapturedOutput output) throws Exception {
+            String apiKey = "re_secret-should-never-be-logged";
+            MailOutbox outbox = createPendingOutbox();
+            String rawResponse = "550 " + apiKey + " test@example.com";
+            when(outboxRepository.saveAndFlush(any())).thenReturn(outbox);
+            when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
+            doThrow(new MailSendException(rawResponse, new ProviderSmtpException(550, rawResponse)))
+                    .when(mailDispatcher)
+                    .dispatch(any());
+
+            processor.processSingleMessage(outbox);
+
+            assertThat(output).doesNotContain(apiKey).doesNotContain("test@example.com");
+            verify(outboxRepository).save(outboxCaptor.capture());
+            assertThat(outboxCaptor.getValue().getLastError())
+                    .doesNotContain(apiKey)
+                    .doesNotContain("test@example.com");
+            verify(auditLogService)
+                    .log(
+                            any(),
+                            eq(AuditAction.MAIL_DELIVERY_FAILED),
+                            any(),
+                            any(),
+                            any(),
+                            auditDetailsCaptor.capture());
+            assertThat(auditDetailsCaptor.getValue().ext().toString())
+                    .doesNotContain(apiKey)
+                    .doesNotContain("test@example.com");
+        }
+    }
+
     private MailOutbox createPendingOutbox() {
         MailOutbox outbox = new MailOutbox();
         outbox.setId(UUID.randomUUID());
@@ -348,5 +516,42 @@ class MailOutboxProcessorTest {
         outbox.setMaxRetries(MAX_ATTEMPTS);
         outbox.setTraceId("trace-123");
         return outbox;
+    }
+
+    private static MailSendException temporaryFailure() {
+        return new MailSendException(
+                "Temporary SMTP failure", new ProviderSmtpException(450, "450 try again later"));
+    }
+
+    private static MailSendException permanentFailure(int code) {
+        return new MailSendException(
+                "Permanent SMTP failure", new ProviderSmtpException(code, code + " rejected"));
+    }
+
+    private static MailSendException badAddressFailure() throws Exception {
+        return new MailSendException(
+                "Bad recipient",
+                new ProviderSmtpException(
+                        550,
+                        "550 bad@example.com: user unknown",
+                        new Address[] {new InternetAddress("bad@example.com")}));
+    }
+
+    /** Mimics the provider SMTP exception without depending on its runtime-only class. */
+    private static final class ProviderSmtpException extends SendFailedException {
+        private final int returnCode;
+
+        private ProviderSmtpException(int returnCode, String message) {
+            this(returnCode, message, new Address[0]);
+        }
+
+        private ProviderSmtpException(int returnCode, String message, Address[] invalid) {
+            super(message, null, null, null, invalid);
+            this.returnCode = returnCode;
+        }
+
+        public int getReturnCode() {
+            return returnCode;
+        }
     }
 }

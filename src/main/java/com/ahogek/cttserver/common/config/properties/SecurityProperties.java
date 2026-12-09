@@ -41,7 +41,18 @@ public record SecurityProperties(
             @NotBlank String issuer,
             @DefaultValue("15m") Duration accessTokenTtl,
             @DefaultValue("14d") Duration refreshTokenTtlPlugin,
-            @DefaultValue("30d") Duration refreshTokenTtlWeb) {}
+            @DefaultValue("30d") Duration refreshTokenTtlWeb,
+            String previousSecretKey) {
+
+        public JwtProperties {
+            if (previousSecretKey != null
+                    && !previousSecretKey.isBlank()
+                    && previousSecretKey.length() < 32) {
+                throw new IllegalArgumentException(
+                        "previous JWT key must be at least 32 characters");
+            }
+        }
+    }
 
     /**
      * Password and account lockout strategy.

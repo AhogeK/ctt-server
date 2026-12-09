@@ -24,6 +24,10 @@ secrets:
     file: deploy/secrets/run-staging/DB_PASSWORD
   jwt_secret_key:
     file: deploy/secrets/run-staging/JWT_SECRET_KEY
+  jwt_previous_secret_key:
+    file: deploy/secrets/run-staging/JWT_PREVIOUS_SECRET_KEY
+  totp_previous_encryption_key:
+    file: deploy/secrets/run-staging/TOTP_PREVIOUS_ENCRYPTION_KEY
   oauth_token_encryption_key:
     file: deploy/secrets/run-staging/OAUTH_TOKEN_ENCRYPTION_KEY
   grafana_admin_password:

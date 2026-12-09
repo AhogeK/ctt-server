@@ -169,6 +169,8 @@ ctt:
     trusted-proxy-addresses: ${TRUSTED_PROXY_ADDRESSES:}
     jwt:
       secret-key: ${JWT_SECRET_KEY}
+      # Optional overlap key: new tokens use secret-key; this one only verifies old tokens.
+      previous-secret-key: ${JWT_PREVIOUS_SECRET_KEY:}
       issuer: "ctt-identity-provider"
       access-token-ttl: 15m
       refresh-token-ttl-plugin: 14d
@@ -233,6 +235,8 @@ ctt:
       # Dev-only fallback, mirroring the JWT key above. The prod profile removes the fallback so a
       # missing key fails fast instead of silently encrypting with a public value.
       encryption-key: ${TOTP_ENCRYPTION_KEY:TE9DQUxfREVWX1RPVFBfS0VZX05PVF9GT1JfUFJPRFg=}
+      # Optional overlap key: new secrets use encryption-key; this one only decrypts old values.
+      previous-encryption-key: ${TOTP_PREVIOUS_ENCRYPTION_KEY:}
       digits: 6
       period-seconds: 30
       window-steps: 1

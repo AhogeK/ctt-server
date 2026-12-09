@@ -85,6 +85,7 @@ class TotpServiceTest {
                 Duration.ofMinutes(10),
                 Duration.ofMinutes(5),
                 Duration.ofMinutes(10),
-                10);
+                10,
+                null);
     }
 }

@@ -4,9 +4,12 @@ import com.ahogek.cttserver.audit.enums.AuditAction;
 import com.ahogek.cttserver.audit.enums.ResourceType;
 import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.audit.service.AuditLogService;
+import com.ahogek.cttserver.common.logging.LogRecord;
 import com.ahogek.cttserver.common.utils.DesensitizeUtils;
 import com.ahogek.cttserver.mail.dispatch.ExponentialBackoffRetryStrategy;
+import com.ahogek.cttserver.mail.dispatch.MailDeliveryFailure;
 import com.ahogek.cttserver.mail.dispatch.MailDispatcher;
+import com.ahogek.cttserver.mail.dispatch.SmtpFailureClassifier;
 import com.ahogek.cttserver.mail.entity.MailOutbox;
 import com.ahogek.cttserver.mail.enums.MailOutboxStatus;
 import com.ahogek.cttserver.mail.repository.MailOutboxRepository;
@@ -122,51 +125,77 @@ public class MailOutboxProcessor {
             log.debug("Optimistic lock conflict for email [id={}], skipping", messageId);
 
         } catch (MessagingException | UnsupportedEncodingException | MailException e) {
-            // Delivery failure - schedule retry
-            // Reload entity to get current state from database
+            MailDeliveryFailure failure = SmtpFailureClassifier.classify(e);
             outboxRepository
                     .findById(messageId)
-                    .ifPresent(
-                            currentOutbox -> handleDeliveryFailure(currentOutbox, e.getMessage()));
+                    .ifPresent(currentOutbox -> handleDeliveryFailure(currentOutbox, failure));
         }
     }
 
     /**
-     * Handles delivery failure with exponential backoff retry.
+     * Applies the provider failure taxonomy to the outbox state machine.
      *
-     * <p>Calculates next retry time using exponential backoff formula: {@code delay = min(base *
-     * multiplier^(attempt-1), maxDelay)}
+     * <p>An SMTP 5xx reply (or a local message-construction error) is permanent: the message is
+     * cancelled after one attempt. Every other failure schedules bounded exponential backoff and is
+     * cancelled only when the configured attempt limit is reached.
      *
      * @param outbox the failed message
-     * @param errorMessage the error from the failed attempt
+     * @param failure classified provider failure; its code is safe to log and persist
      */
-    private void handleDeliveryFailure(MailOutbox outbox, String errorMessage) {
+    private void handleDeliveryFailure(MailOutbox outbox, MailDeliveryFailure failure) {
         UUID messageId = outbox.getId();
-        int currentAttempt = outbox.getRetryCount();
+        String sanitizedError = failure.statusCode() + " " + failure.failureClass();
 
-        Instant nextRetryAt = retryStrategy.calculateNextRetryTime(currentAttempt);
-        outbox.markFailed(errorMessage, nextRetryAt);
+        if (failure.permanent()) {
+            outbox.markPermanentFailure(sanitizedError);
+            outboxRepository.save(outbox);
+
+            logDeliveryFailure(
+                    outbox, failure, "Mail delivery failed permanently [id={}] to {}, status={}");
+            publishMailDeliveryFailedAudit(outbox);
+            return;
+        }
+
+        Instant nextRetryAt = retryStrategy.calculateNextRetryTime(outbox.getRetryCount());
+        outbox.markFailed(sanitizedError, nextRetryAt);
         outboxRepository.save(outbox);
 
         if (outbox.getStatus() == MailOutboxStatus.CANCELLED) {
-            log.warn(
-                    "Email delivery exhausted max retries [id={}] to {} after {} attempts",
-                    messageId,
-                    DesensitizeUtils.maskEmail(outbox.getRecipient()),
-                    outbox.getRetryCount());
-
+            logDeliveryFailure(
+                    outbox,
+                    failure,
+                    "Email delivery exhausted max retries [id={}] to {}, status={}");
             publishMailDeliveryExhaustedAudit(outbox);
         } else {
-            log.warn(
-                    "Email delivery failed [id={}] to {}, retry {}/{} scheduled at {}",
-                    messageId,
-                    DesensitizeUtils.maskEmail(outbox.getRecipient()),
-                    outbox.getRetryCount(),
-                    outbox.getMaxRetries(),
-                    nextRetryAt);
-
+            log.atWarn()
+                    .addKeyValue("outbox_id", messageId.toString())
+                    .addKeyValue("smtp_status_code", failure.statusCode())
+                    .addKeyValue("failure_class", failure.failureClass())
+                    .addKeyValue("retry_count", outbox.getRetryCount())
+                    .log(
+                            "Email delivery failed [id={}] to {}, status={}, retry {}/{} scheduled at {}",
+                            messageId,
+                            DesensitizeUtils.maskEmail(outbox.getRecipient()),
+                            failure.statusCode(),
+                            outbox.getRetryCount(),
+                            outbox.getMaxRetries(),
+                            nextRetryAt);
             publishMailDeliveryFailedAudit(outbox);
         }
+    }
+
+    private void logDeliveryFailure(
+            MailOutbox outbox, MailDeliveryFailure failure, String message) {
+        LogRecord.warn(MailOutboxProcessor.class)
+                .with("outbox_id", outbox.getId().toString())
+                .with("smtp_status_code", failure.statusCode())
+                .with("failure_class", failure.failureClass())
+                .with("retry_count", outbox.getRetryCount())
+                .log(
+                        message,
+                        outbox.getId(),
+                        DesensitizeUtils.maskEmail(outbox.getRecipient()),
+                        failure.statusCode());
     }
 
     private void publishMailSentAudit(MailOutbox outbox) {
