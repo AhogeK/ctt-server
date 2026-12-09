@@ -199,3 +199,130 @@ tests:
             exp_annotations:
               summary: pgBackRest check is failing
               description: "The last pgBackRest check did not pass. WAL archiving or the repository is broken; fix it before the next release. See docs/ops-runbook.md#backups-and-restore."
+
+  # A healthy offsite publisher keeps status 1, a fresh success timestamp and
+  # the full four-copy retention; none of the three backup alerts should fire.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_status{artifact="offsite"}
+        values: 1+0x30
+      - series: ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}
+        values: 0+0x30
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 4+0x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OffsiteDumpFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OffsiteDumpStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OffsiteDumpRetentionShort
+        exp_alerts: []
+
+  # A failed dump is a critical page. exp_labels is exact: the producer emits
+  # only artifact, so no path or host label may ride along into the alert.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_status{artifact="offsite"}
+        values: 0+0x12
+      - series: ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}
+        values: 0+0x12
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 4+0x12
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OffsiteDumpFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OffsiteDumpFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              artifact: offsite
+            exp_annotations:
+              summary: The encrypted offsite dump failed
+              description: The last encrypted dump did not reach the access host, or its status metric is missing. Read the producer journal and restore the copy path before relying on off-host recovery. See docs/observability.md#alerting.
+
+  # A timer that never ran leaves no status series at all; absent() must still
+  # produce the same critical alert with the artifact matcher as its only label.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 4+0x12
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OffsiteDumpFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OffsiteDumpFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              artifact: offsite
+            exp_annotations:
+              summary: The encrypted offsite dump failed
+              description: The last encrypted dump did not reach the access host, or its status metric is missing. Read the producer journal and restore the copy path before relying on off-host recovery. See docs/observability.md#alerting.
+
+  # A last-success timestamp more than nine days old is stale even while the
+  # status and retention series stay healthy.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_status{artifact="offsite"}
+        values: 1+0x12
+      - series: ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}
+        values: -8000000+0x12
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 4+0x12
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OffsiteDumpStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OffsiteDumpStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              artifact: offsite
+            exp_annotations:
+              summary: The encrypted offsite dump is stale or missing
+              description: No verified offsite dump has been published for over nine days, or the success timestamp is absent. Check the weekly timer and the remote receiver; see docs/observability.md#alerting.
+
+  # Fewer than four retained copies is a warning; the 30m `for` must elapse.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_status{artifact="offsite"}
+        values: 1+0x40
+      - series: ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}
+        values: 0+0x40
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 3+0x40
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OffsiteDumpRetentionShort
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OffsiteDumpRetentionShort
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              artifact: offsite
+            exp_annotations:
+              summary: Fewer than four verified offsite dumps are retained
+              description: The access host holds fewer than four verified copies. Confirm the receiver completed a verified publish before any cleanup ran; see docs/observability.md#alerting.
+
+  # Zero is the bootstrap state before the first verified publish, not a
+  # retention regression; the `> 0` guard must keep the rule quiet.
+  - interval: 1m
+    input_series:
+      - series: ctt_offsite_dump_status{artifact="offsite"}
+        values: 1+0x40
+      - series: ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}
+        values: 0+0x40
+      - series: ctt_offsite_dump_count{artifact="offsite"}
+        values: 0+0x40
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OffsiteDumpRetentionShort
+        exp_alerts: []

@@ -138,7 +138,7 @@ else
   matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
   # Operational scripts fail on the host, not in a Java test: backup guards and
   # the tmux-based sudo bridge both need their shell behaviour tested.
-  matches '^(deploy/backup/|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/pgbackrest\.sh$|scripts/remote-sudo\.sh$|scripts/tests/pgbackrest-test\.sh$|scripts/tests/remote-sudo-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
+  matches '^(deploy/backup/|deploy/observability/docker-compose\.yaml$|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/(pgbackrest|pg-dump-offsite)\.sh$|scripts/remote-sudo\.sh$|scripts/tests/(pgbackrest|pg-dump-offsite|remote-sudo)-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
     backup_changed=1
 fi
 
@@ -211,6 +211,7 @@ else
 fi
 if [ "$backup_changed" -eq 1 ]; then
   run "pgbackrest scripts" ./scripts/tests/pgbackrest-test.sh
+  run "pg-dump-offsite scripts" ./scripts/tests/pg-dump-offsite-test.sh
   run "remote sudo" ./scripts/tests/remote-sudo-test.sh
   run "promtool rules" docker run --rm --entrypoint promtool \
     -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \

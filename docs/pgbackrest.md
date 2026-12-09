@@ -88,6 +88,50 @@ through node_exporter:
 after ten minutes. Both use `stanza="ctt-prod"`; changing the stanza name means
 changing the rules, tests and dashboard queries together.
 
+## Offsite encrypted dump
+
+A weekly systemd unit streams the production database through `pg_dump` into
+`age` and sends the ciphertext to the access host. `pipefail` makes a failure in
+any stage fail the unit, and no plaintext dump is written on either host. Four
+verified copies are retained. If the target is unreachable or the receiver
+rejects the upload, the unit fails and publishes
+`ctt_offsite_dump_status{artifact="offsite"} 0`; a failed run never leaves the
+previous green sample in place.
+
+The backup identity is dedicated to this job and is not a SOPS recipient. Its
+public key is committed in `deploy/backup/keys/pg-dump-offsite.age.pub`; the
+private key stays offline on the operator's recovery machine and is present on
+neither the deployment host nor the access host. The receiver stages the
+upload, computes SHA-256 against the digest sent by the sender, writes a
+`.sha256` sidecar, and moves the ciphertext and sidecar into place only after
+they match. Pruning to four copies happens after that verified publish, never
+on a failure path. The digest proves transfer integrity only: recoverability is
+proved by a later restore drill from the decrypted copy.
+
+The sender uses a dedicated SSH key whose access-side `authorized_keys` entry
+runs a forced receiver command, not a shell. The entry also pins the deploy
+host's egress address with `from="<address>"`, disables PTY and all forwarding,
+and points to a fixed receiver root. The sender uses `BatchMode=yes`, strict
+checking against a pinned `known_hosts` file, no agent forwarding and cleared
+forwardings. The access account is least privileged and is not root.
+
+The producer is a user-level systemd service and timer, not a root unit. After
+installing `age` with `scripts/install.sh --tool age`, install the producer,
+list helper, shared helper and pinned public key under the deployment user's
+`~/.local` directories, install both `deploy/backup/systemd/ctt-pg-dump-offsite.*`
+files under `~/.config/systemd/user`, then run
+`systemctl --user daemon-reload` and `systemctl --user enable --now ctt-pg-dump-offsite.timer`.
+Create `~/.config/ctt-backup/SSH_HOST` containing only the access host address
+and the user-owned metrics directory used by the Compose mount before
+recreating `node-exporter`; set `CTT_OFFSITE_METRICS_DIR` in the host-local
+Compose environment to that directory. The root pgBackRest installer
+deliberately skips these user units. Neither the address nor the directory is
+stored in the repository: tests use a documentation-only address, and both
+scripts accept `--ssh-host` overrides for diagnostics.
+
+Use `deploy/backup/bin/list-backups.sh` to see both layers; the runbook shows
+the output shape in [Backups and restore](ops-runbook.md#backups-and-restore).
+
 ## Restoring
 
 A restore is a drill on a scratch cluster, never on production. The target data
@@ -148,6 +192,9 @@ command text.
 ## Boundaries
 
 The pgBackRest repository is on the deployment host, so it does not survive
-loss of that host. The encrypted `pg_dump` copy to the access host (P4.2) is the
-off-host layer. Backups contain audit rows and encrypted OAuth/TOTP material,
-so treat the repository and any copy as secret-bearing.
+loss of that host. The encrypted `pg_dump` copies on the access host are the
+off-host layer: four weekly ciphertexts with about 28 days of lifetime before
+the oldest is pruned. Dumps include audit rows and encrypted OAuth/TOTP
+material, so the repository and every copy are secret-bearing. Pruning happens
+only after a new copy has been verified and published, and only the offline
+recovery-key holder can decrypt a copy.

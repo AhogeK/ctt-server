@@ -22,6 +22,10 @@ too); the version and its checksum come from the repository, not from a release 
 | `deploy/secrets/pgbackrest-cipher.sh` | yes | renders `PGBACKREST_REPO1_CIPHER_PASS` from the production payload to a host-local pgBackRest include file, locally or over SSH |
 | `deploy/secrets/run/` | no (gitignored) | rendered files that Compose mounts |
 | `~/.config/sops/age/keys.txt` | **never** | age private key (mode `600`) |
+| `deploy/backup/keys/pg-dump-offsite.age.pub` | yes (public key only) | recipient for the weekly offsite dump; not a SOPS recipient |
+| backup age private key | **never** | generated and kept offline on the operator recovery machine; no copy on the deployment or access host |
+| dedicated offsite SSH key | no (host-local) | deploy host only; forced receiver command on a least-privileged, non-root access account |
+| pinned offsite known_hosts file | no (host-local) | strict host-key checking for the transfer |
 
 The development payload carries `POSTGRES_PASSWORD`, `DB_PASSWORD` (the same value, used by the
 application), `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`,
@@ -43,6 +47,27 @@ container secret: `render.sh` skips it and
 `deploy/secrets/run/`. The cipher must be in place before `stanza-create`;
 changing it afterwards makes existing backups unreadable. Rotation therefore
 requires a new verified repository before the old passphrase is retired.
+
+## Offsite backup identity
+
+The weekly offsite dump never uses the SOPS age identity. Its public recipient
+is the committed `deploy/backup/keys/pg-dump-offsite.age.pub`; the matching
+private key is generated and stored offline on the operator recovery machine,
+mode `600`. `render.sh` never writes it, and neither the deployment host nor
+the access host holds it. Only the offline key holder can decrypt a retained
+dump.
+
+The transfer uses a separate SSH key and a forced receiver command on a
+least-privileged, non-root access account. The client pins the host key in a
+dedicated `known_hosts` file and uses `BatchMode=yes`, `IdentitiesOnly=yes`, no
+agent forwarding and cleared forwardings, so no interactive shell or forwarded
+credential is part of the transfer path. The receiver writes a SHA-256 sidecar
+after a verified upload and prunes only then: the digest proves transfer
+integrity, not that a restore will work. A later restore drill is that proof.
+
+Dumps contain audit rows and encrypted OAuth/TOTP material. Treat all four
+weekly copies as secret-bearing for their roughly 28-day lifetime; deletion
+happens only after a new copy has been verified and published.
 
 The production stack (`deploy/prod/`) adds two keys the production profile requires and the
 payload does not carry yet: `TOTP_ENCRYPTION_KEY` and `GITHUB_CLIENT_SECRET`. Until they are
