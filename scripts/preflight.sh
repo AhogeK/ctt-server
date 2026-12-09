@@ -10,6 +10,8 @@
 #
 # Scope follows the change, so a documentation commit does not wait minutes:
 #   always           spotlessCheck — cheapest gate, most common red
+#   always           deployment-facts scan + behavior test — fast privacy gate
+#                    before any push/PR, with no matched values in output
 #   code changed     ./gradlew build — tests, coverage thresholds, check
 #   migration        ./scripts/check-migrations.sh, then the two-version drill
 #                    — a migration the running version cannot survive fails
@@ -194,6 +196,8 @@ if [ "$master" -eq 1 ]; then
   echo "checked: the range carries no AI-only paths"
 fi
 
+run "deployment facts" ./scripts/check-deployment-facts.sh --base "$base"
+run "deployment facts test" ./scripts/tests/check-deployment-facts-test.sh
 run "format" ./gradlew -q spotlessCheck
 if [ "$boundary_changed" -eq 1 ]; then
   run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh
