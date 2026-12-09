@@ -115,11 +115,11 @@ scan() {
           text ~ /[0-9]{8,12}:AA[A-Za-z0-9_-]{30,}/)
         report("credential-token", file, line)
 
-      if (lower ~ /chat.?id/ && text ~ /-?[0-9]{7,}/)
+      if (lower ~ /chat[ _-]?id[^[:alnum:]_]*-?[0-9]{7,}/)
         report("chat-id", file, line)
 
-      probe=lower
-      while (match(probe, /(^|[^\/A-Za-z0-9_.-])\/(home|users)\/[A-Za-z0-9._-]+/)) {
+      probe=text
+      while (match(probe, /(^|[^\/A-Za-z0-9_.-])\/(Users|home)\/[A-Za-z0-9._-]+/)) {
         path=substr(probe, RSTART, RLENGTH)
         sub(/^[^\/]*/, "", path)
         n=split(path, parts, "/")
@@ -136,7 +136,10 @@ scan() {
         prefix=substr(probe, 1, RSTART-1)
         ip=substr(probe, RSTART, RLENGTH)
         sub(/[^0-9.].*$/, "", ip)
-        if (tolower(prefix) !~ /version[=: "]*$/) {
+        java_update=(ip ~ /^[0-9]+\.0\.[0-9]+\.[0-9]+$/)
+        if (tolower(prefix) !~ /version[=: "]*$/ &&
+            tolower(prefix) !~ /(jdk|adoptium|temurin|java)[^0-9]*$/ &&
+            !(java_update && tolower(prefix) ~ /(jdk|adoptium|temurin|java|version)/)) {
           split(ip, octet, ".")
           if (!ip_special(octet[1]+0, octet[2]+0, octet[3]+0, octet[4]+0))
             report("public-ip", file, line)
