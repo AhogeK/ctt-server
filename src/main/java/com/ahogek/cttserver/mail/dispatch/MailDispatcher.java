@@ -76,6 +76,11 @@ public class MailDispatcher {
         helper.setSubject(outbox.getSubject());
         helper.setText(outbox.getBodyText(), outbox.getBodyHtml());
 
+        // Resend deduplicates this SMTP header for 24 hours, so a retry after a lost response
+        // cannot charge quota for a second email. Source:
+        // https://resend.com/docs/dashboard/emails/idempotency-keys
+        message.addHeader("Resend-Idempotency-Key", outbox.getId().toString());
+
         mailSender.send(message);
 
         log.info(

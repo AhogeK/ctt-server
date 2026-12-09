@@ -3,6 +3,7 @@ package com.ahogek.cttserver.mail.dispatch;
 import com.ahogek.cttserver.common.config.properties.CttMailProperties;
 import com.ahogek.cttserver.mail.entity.MailOutbox;
 
+import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 
+import java.util.Properties;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -87,6 +89,22 @@ class MailDispatcherTest {
             // When & Then
             assertThatThrownBy(() -> dispatcher.dispatch(outbox))
                     .isInstanceOf(MailSendException.class);
+        }
+
+        @Test
+        @DisplayName("should add a stable Resend idempotency key")
+        void shouldAddResendIdempotencyKey() throws Exception {
+            // Given
+            MailOutbox outbox = createOutbox();
+            MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+            when(mailSender.createMimeMessage()).thenReturn(message);
+
+            // When
+            dispatcher.dispatch(outbox);
+
+            // Then
+            assertThat(message.getHeader("Resend-Idempotency-Key"))
+                    .containsExactly(outbox.getId().toString());
         }
     }
 
