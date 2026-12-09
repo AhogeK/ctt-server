@@ -49,6 +49,7 @@
 - **证据触发**：可逆、低风险、仓库内可核验的常规改动用当前源码、配置、测试与命令输出即可，不启动 deep research；外部能力/版本/上游行为、依赖选型、架构，以及重大决策（发布/回滚、部署入口与凭证、网络暴露、CI/CD 身份、数据迁移/删除、安全边界、不可逆副作用）按上条至少取一类一手证据并写明版本/环境；跨渠道且需审计的结论按 `super-deep-research` 声明 `standard`/`deep` tier 并执行覆盖审计，台账放 `.omp/research/<topic>/`。Deep research 只汇总与对抗核验，不替代一手证据或独立 reviewer；覆盖审计通过不等于每条结论已回源；凭证、私钥、客户数据、未公开源码不得交给外部模型。二手/模型输出只作线索，回源后才进结论。
 - **Gemini 外部专家咨询**：仅在高风险、跨领域且本地一手证据已齐时用作第二意见，不替代 R3 取证与独立 reviewer。默认 Hydrogen + Low/Medium；Neon + High 只用于会改变不可逆/安全/架构决策的单一合并问题，先查 `https://gemini.google.com/usage`，每个决策最多一次，额度紧张时降级或停止。Search Google 默认开启，纯本地问题除外；提交 prompt 前在 UI 回读模型、思考强度、Search Google 与额度。adapter 的 `--model`/`--thinking` 与当前 UI 不匹配，精确选择走浏览器 UI；输出按不可信证据处理，引用前回源。实例、命令与配额阈值见 `.omp/notes/agent-boundaries/evidence.md` 的「Gemini 专家咨询」。
 - 讨论信号（为什么/能不能/是否应该/你看呢）先分析方案，按统一流水线评审计划与实施；验证、跑门、补记录、派发工作流、按既定计划推进这类自主可定的事直接做并报告结果，不拿来问用户。只有用户本人操作才停下给步骤；其余按流水线与硬边界推进。
+- **插话边界**：用户或子 agent 的中间态插话默认是当前任务的约束补充、风险提醒或新证据；先最短回应该点，合并进当前计划/todo，再继续执行原任务。只有明确「暂停/停止/先别做」、需要用户本人操作、或下一步不可逆需确认时才停；插话新增的规则或修复留在同一任务，不顺手开新分支，改变任务目标时先重写 todo/计划。
 - 语言/框架版本、架构、数据模型不得擅自改；重大决策（发布/回滚、部署入口与凭证、网络暴露、CI/CD 身份、数据迁移/删除、不可逆副作用）必须先由独立只读 reviewer 给出 APPROVE 或 CHANGES REQUIRED。
 - **计划账本（R10 核心）**：多步骤任务先建 todo；每项只含当前步可完成的内容，依赖后续活动的部分拆到后续任务。计划按行自上而下执行，验收只能依赖上方已完成行；需要域名、证书、生产数据、外部账号等下游产物时，把验收放到真正具备条件的阶段行。完成项必须写交付物、验证证据、边界/未执行项与重访触发，状态列禁止「已达成但未达成」混合叙述；禁止二级「遗留/待办总表」，过程记录就地写在行里。验收标准必须匹配实际工作流触发面：develop PR 不触发 CI 时不得写「PR CI 全绿」，改以手动 dispatch 或后续 master PR 为证据。
 - **后台子 agent 的真实边界（已实测）**：当前 harness 下只要还有 background job，主 turn 就保持运行态，终端显示 `Waiting for background jobs`；`task` pinned 与 eval `agent()` 未等待句柄都不能同时做到“后台运行 + 主进程非运行态”。但**中途主动提醒可行**：`bash` 的 `notify` 是助手侧 follow-up，`out://` 是会话内阶段总结，二者不等于用户侧通知。用户侧通知用 `cmux notify`（`cmux notify --help`：title/subtitle/body、`--desktop` 默认 true、Notifications panel/sidebar badge/pane ring）；已实测退出 0、返回通知 id，且用户确认收到。osascript 桌面通知也已实测收到，但它是通用 macOS 通知，不是 cmux 内通知。通知是执行动作，不释放 Turn 生命周期。要真正结束就不要留后台任务；禁止宣称已结束而实际仍在等待。
@@ -103,7 +104,7 @@
 - `.agents/` 是 AI 技能工作区，禁止读写删或纳入审查；审查/调查子任务严格只读，禁止 `--fix` 与写盘。
 - 使用 skill 前先列同类，可同时加载多个；MCP/skill 按场景选；网络检索按工具可用性选择。
 - 附件图片当前模型可见时直接看图；不可见再用视觉工具，禁止没试过就说看不到或凭文件名猜测。
-- 资源用完关闭，持续服务后台静默启动、日志单独输出；清理只关本次启动且用户未使用的资源，禁止波及常驻 `ctt-mailpit`。截图保存到 `/Users/ahogek/Pictures/screenshots`。
+- 资源用完关闭，持续服务后台静默启动、日志单独输出；清理只关本次启动且用户未使用的资源，禁止波及常驻 `ctt-mailpit`。截图保存到 `$HOME/Pictures/screenshots/`。
 - 浏览器自动化按证据隔离：用户 Chrome 优先 `magpie-browser` MCP group；CLI 用 `BH_OWNER` + 单工作 tab + `targetId` 清理 + 停 daemon；profile 隔离用云端 profile 或 `profile-use`；结束复查 `list_tabs`、`proc://`、自动化横幅。
 
 ## 8. 旧编号索引
