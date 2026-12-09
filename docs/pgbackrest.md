@@ -177,13 +177,18 @@ sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
 ```
 
 Keep the record outside `docs/`: it contains the scratch data directory and
-other deployment-side paths. A non-zero delta writes a red record, leaves the
-previous green record untouched, and exits non-zero. A zero delta writes a
-green record. Both paths stop the scratch cluster and remove the temporary
-socket through the script's exit trap; the restored data directory itself is
-left for inspection and must be deleted by the operator after filing the
-record. Never treat a drill as successful from the exit status alone if the
-record is missing or still shows a non-zero delta.
+other deployment-side paths. `--record` is a base name: each run writes an
+append-only `<base>-<verdict>-<UTC timestamp>.md` file, with a numeric suffix
+if the same second repeats. For example, `--record /path/to/archive/restore-drill.md`
+writes `/path/to/archive/restore-drill-green-20261209T123456Z.md` on success.
+Red and green records never overwrite each other or an earlier run, and the
+script prints the final `record written to ...` path. A non-zero delta writes a
+red record and exits non-zero; a zero delta writes a green record. Both paths
+stop the scratch cluster and remove the temporary socket through the script's
+exit trap; the restored data directory itself is left for inspection and must
+be deleted by the operator after filing the record. Never treat a drill as
+successful from the exit status alone if no record path was printed or the
+green record shows a non-zero delta.
 
 The expected values are optional; when supplied, a mismatch fails the drill
 after the scratch cluster is stopped. The expected table-list file contains

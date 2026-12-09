@@ -10,17 +10,17 @@
 # cluster starts on a separate port with archive_mode=off so it cannot push WAL
 # into the production repository. With --compare-counts it also queries live and
 # restored row counts for audit_logs and coding_sessions, requires zero delta,
-# and writes a red or green record from the template.
+# and writes an append-only red or green record from the template.
 set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 pgdata=""
 live_audit_logs=""
 restored_audit_logs=""
-audit_logs_delta=""
+audit_logs_delta="n/a"
 live_coding_sessions=""
 restored_coding_sessions=""
-coding_sessions_delta=""
+coding_sessions_delta="n/a"
 target=""
 confirmed=0
 port=55432
@@ -36,16 +36,37 @@ record=""
 record_template=""
 live_db="ctt_server_prod"
 restored_db="ctt_server_prod"
+record_state=""
+record_output=""
+started=0
+socket=""
 sed_escape() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
 
+# Records are append-only: the requested path is a base name, and each verdict
+# gets its own UTC-stamped file. A temp file in the same directory is moved into
+# place without clobbering an existing record.
 render_record() {
-  local verdict=$1 cleanup=$2
-  [ -n "$record" ] || return 0
-  mkdir -p "$(dirname "$record")"
+  local verdict=$1 cleanup=$2 base=${3:-$record}
+  [ -n "$base" ] || return 0
+  local stamp dir stem output tmp attempt=0
   local date_value operator_value live_pgdata
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
   date_value=$(sed_escape "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
   operator_value=$(sed_escape 'automated restore drill')
   live_pgdata=$(sed_escape "/var/lib/postgresql/$pg_major/main")
+  dir=$(dirname "$base")
+  stem=$(basename "$base")
+  stem=${stem%.md}
+  mkdir -p "$dir"
+  while :; do
+    output="$dir/$stem-$verdict-$stamp.md"
+    if [ "$attempt" -gt 0 ]; then
+      output="$dir/$stem-$verdict-$stamp-$attempt.md"
+    fi
+    [ -e "$output" ] || break
+    attempt=$((attempt + 1))
+  done
+  tmp=$(mktemp "$dir/.${stem}-${verdict}.tmp.XXXXXX")
   sed \
     -e "s|{{DATE}}|$date_value|g" \
     -e "s|{{OPERATOR}}|$operator_value|g" \
@@ -62,11 +83,22 @@ render_record() {
     -e "s|{{CODING_SESSIONS_DELTA}}|$(sed_escape "$coding_sessions_delta")|g" \
     -e "s|{{VERDICT}}|$(sed_escape "$verdict")|g" \
     -e "s|{{CLEANUP}}|$(sed_escape "$cleanup")|g" \
-    "$record_template" >"$record"
+    "$record_template" >"$tmp"
+  if ! mv -n "$tmp" "$output" || [ -e "$tmp" ]; then
+    rm -f "$tmp"
+    echo "RESTORE: record could not be published: $output" >&2
+    return 1
+  fi
+  record_state=$verdict
+  record_output=$output
+  echo "record written to $output"
 }
+
 red() {
   local reason=$1
-  render_record red 'scratch cluster stopped by cleanup trap'
+  if [ "$record_state" != "red" ]; then
+    render_record red 'scratch cluster stopped by cleanup trap' || true
+  fi
   printf 'RESTORE: RED (%s)\n' "$reason" >&2
   exit 1
 }
@@ -75,6 +107,26 @@ require_count() {
   local label=$1 value=$2
   case "$value" in
     ''|*[!0-9]*) red "$label is missing or not numeric: [$value]" ;;
+  esac
+}
+
+# A record inside any docs directory is never acceptable, whether the path is
+# relative, absolute, reached through ./, from inside docs/, or through a link.
+reject_record_path() {
+  local candidate=$1 lexical resolved
+  lexical=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$candidate")
+  resolved=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$candidate")
+  case "$lexical" in
+    */docs|*/docs/*)
+      echo "the drill record must stay outside a docs directory: $candidate" >&2
+      exit 2
+      ;;
+  esac
+  case "$resolved" in
+    */docs|*/docs/*)
+      echo "the drill record must stay outside a docs directory: $candidate" >&2
+      exit 2
+      ;;
   esac
 }
 
@@ -163,9 +215,9 @@ Usage: restore-drill.sh --pgdata DIR --target POINT [--target-type time|lsn] --y
 
 The scratch PGDATA must be /var/lib/postgresql/ctt-pgbackrest-drill-* and must
 resolve inside that namespace. --compare-counts requires restored minus live
-row counts for audit_logs and coding_sessions to be zero. The record is written
-from the template outside docs/; the scratch cluster and its socket are removed
-on every exit path.
+row counts for audit_logs and coding_sessions to be zero. Each drill writes an
+append-only, verdict- and timestamp-stamped record derived from --record; the
+scratch cluster and its socket are removed on every exit path.
 USAGE
       exit 0
       ;;
@@ -228,14 +280,19 @@ case "$target_type" in
   *) echo "--target-type must be time or lsn" >&2; exit 2 ;;
 esac
 case "$port" in
-  5432|5433) echo "the drill port must not be a live PostgreSQL port" >&2; exit 2 ;;
   ''|*[!0-9]*) echo "the drill port must be numeric" >&2; exit 2 ;;
 esac
+port=$((10#$port))
+case "$port" in
+  5432|5433) echo "the drill port must not be a live PostgreSQL port" >&2; exit 2 ;;
+esac
+if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+  echo "the drill port must be between 1 and 65535" >&2
+  exit 2
+fi
 if [ "$compare_counts" -eq 1 ]; then
   [ -n "$record" ] || record=".omp/acceptance/$(date -u +%Y-%m-%d)/p4-3-restore-drill.md"
-  case "$record" in
-    docs/*) echo "the drill record must stay outside docs/: $record" >&2; exit 2 ;;
-  esac
+  reject_record_path "$record"
   [ -n "$record_template" ] || record_template="$script_dir/../templates/restore-drill-record.md.example"
   [ -f "$record_template" ] || { echo "the record template is missing: $record_template" >&2; exit 2; }
 fi
@@ -248,17 +305,29 @@ install -d -o postgres -g postgres -m 0700 "$pgdata"
 socket="$(mktemp -d)"
 chown postgres:postgres "$socket"
 chmod 0700 "$socket"
-started=0
-cleanup() {
-  status=$?
-  trap - EXIT
+
+on_exit() {
+  local status=$1
+  trap - EXIT ERR
+  if [ "$status" -ne 0 ] && [ "$compare_counts" -eq 1 ] &&
+     [ -z "$record_state" ] && [ -n "$record" ]; then
+    if render_record red 'the drill failed before a verdict was reached'; then
+      printf 'RESTORE: RED (the drill failed before a verdict was reached)\n' >&2
+    fi
+  fi
   if [ "$started" -eq 1 ]; then
-    runuser -u postgres -- "$pg_ctl_bin" -D "$pgdata" -m immediate -w stop >/dev/null 2>&1 || true
+    if runuser -u postgres -- "$pg_ctl_bin" -D "$pgdata" status >/dev/null 2>&1; then
+      if ! runuser -u postgres -- "$pg_ctl_bin" -D "$pgdata" -m immediate -w stop >/dev/null 2>&1; then
+        echo 'RESTORE: cleanup could not stop the scratch cluster' >&2
+        status=1
+      fi
+    fi
   fi
   rm -rf "$socket"
   exit "$status"
 }
-trap cleanup EXIT
+trap 'on_exit $?' EXIT
+trap 'exit $?' ERR
 
 if [ "$compare_counts" -eq 1 ]; then
   live_sql="$socket/live-counts.sql"
@@ -278,7 +347,6 @@ echo "== restore ctt-prod to $target"
   --type="$target_type" --target="$target" --target-action=promote \
   --log-level-console=info restore
 
-
 scratch_conf="$socket/postgresql.conf"
 cat >"$scratch_conf" <<EOF
 data_directory = '$pgdata'
@@ -295,9 +363,9 @@ EOF
 chown postgres:postgres "$scratch_conf"
 chmod 0600 "$scratch_conf"
 echo "== start scratch PostgreSQL on 127.0.0.1:$port"
+started=1
 runuser -u postgres -- "$pg_ctl_bin" -D "$pgdata" \
   -o "-c config_file=$scratch_conf -p $port -h 127.0.0.1 -k $socket" -w start
-started=1
 verify_sql="$socket/verify.sql"
 cat >"$verify_sql" <<'SQL'
 \set ON_ERROR_STOP on

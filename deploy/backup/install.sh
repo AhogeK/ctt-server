@@ -51,6 +51,9 @@ install -o root -g root -m 0755 "$script_dir/bin/pgbackrest-archive-push" /usr/l
 for name in backup check metrics restore-drill; do
   install -o root -g root -m 0755 "$script_dir/bin/$name.sh" "/usr/local/bin/ctt-pgbackrest-$name"
 done
+
+install -d -o root -g root -m 0755 /usr/local/templates
+install -o root -g root -m 0644 "$script_dir/templates/restore-drill-record.md.example" /usr/local/templates/restore-drill-record.md.example
 for unit in "$script_dir"/systemd/*; do
   name=$(basename "$unit")
   case "$name" in
