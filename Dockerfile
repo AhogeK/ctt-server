@@ -41,6 +41,10 @@ RUN GRADLE_RETRY_LOG=/tmp/gradle-build.log \
 # ---- Runtime Stage ----
 FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
+# `apt-get update` only refreshes package metadata; it leaves the vulnerable
+# binaries already installed in the base image in place. Upgrade them so the
+# image scan sees Ubuntu's fixed packages; suppressing the finding would hide
+# the CVE without removing it.
 
 # Port is set at build time via docker-compose build args.
 # Override at runtime with: docker run -e SERVER_PORT=xxxx
@@ -49,6 +53,7 @@ ENV SERVER_PORT=${APP_PORT}
 
 RUN groupadd -r appgroup && useradd -r -g appgroup appuser \
     && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
