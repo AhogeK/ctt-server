@@ -217,6 +217,13 @@ three proves a restore. The restore drill writes to
 `archive_mode=off`, prints the restored Flyway version, row counts and public
 table count, then stops. Production data is never restored over.
 
+For an archiveable drill, add `--compare-counts --record FILE`. The script
+compares live and restored `audit_logs` and `coding_sessions` counts, fails on
+any non-zero delta, and writes a red or green record to the chosen path. Keep
+the record outside `docs/`; file it, then delete the scratch data directory.
+The full command and record fields are in
+[Encrypted PostgreSQL Backups](pgbackrest.md#restoring).
+
 `PgBackRestFullStale` means a weekly full was missed; read the pgBackRest log
 and `info` before the remaining fulls age out. `PgBackRestCheckFailing` means
 WAL archiving or the repository is broken: fix it before the next release,
@@ -577,3 +584,5 @@ which is what keeps it on staging — it drops a schema, not a volume.
 - [Observability](observability.md) — metrics, dashboards, alert rules and the paging path
 - [Production Configuration](production-configuration.md) — required environment values
 - [Deployment Secrets](deployment-secrets.md) — how secrets reach the containers
+- [Key Rotation](key-rotation.md) — overlap windows and verification for JWT, TOTP and OAuth secrets
+- [Email Delivery](email-delivery.md) — Resend SMTP setup, failure taxonomy and the 20-message self-test

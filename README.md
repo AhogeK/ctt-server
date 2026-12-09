@@ -197,6 +197,8 @@ the [Developer Handbook](docs/developer-handbook.md).
 | [Operations Runbook](docs/ops-runbook.md) | what to do when an alert fires: first checks, per-alert triage, silencing, proving the paging path and rotating the bot credential |
 | [Encrypted PostgreSQL Backups](docs/pgbackrest.md) | pgBackRest repository layout, encryption, retention, schedules, verification and scratch-cluster restore drills |
 | [Continuous Integration](docs/ci.md) | what runs on every pull request, which gate turns red for what, how the CI identity is supplied and how to reproduce each gate locally |
+| [Key Rotation](docs/key-rotation.md) | overlap windows and verified rotation steps for JWT, TOTP and GitHub OAuth secrets |
+| [Email Delivery](docs/email-delivery.md) | Resend SMTP setup, permanent and temporary failure taxonomy, receipt logging and the 20-message self-test |
 
 ## Related projects
 
