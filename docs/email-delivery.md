@@ -9,8 +9,14 @@ is stored in this repository.
 1. Add the sending domain (a dedicated subdomain is preferred) in the Resend dashboard.
 2. Add the DKIM record Resend displays for that domain. Do not alter existing DKIM records for
    other services.
-3. Add the SPF record Resend displays. If the domain already has a `TXT` SPF record, merge the
-   Resend mechanism into that record; two SPF `TXT` records for one domain are invalid.
+3. Add the SPF mechanism Resend displays. When the domain uses Resend Forge, SPF is delegated
+   through `CNAME` records on the Return-Path subdomain and its `r`-prefixed sibling (for example
+   `send.<sending-domain>` and `rsend.<sending-domain>`). Publish those records exactly as shown;
+   do not add an SPF `TXT` record at the sending-domain apex when Resend delegates SPF this way.
+   For domains that display a `TXT` SPF record, merge the mechanism into the existing record; two
+   SPF `TXT` records for one domain are invalid. Resend documents the Forge SPF record as a
+   `CNAME` in <https://resend.com/docs/api-reference/domains/get-domain> and the sibling
+   requirement in <https://resend.com/docs/dashboard/domains/custom-return-path>.
 4. Add the return-path/bounce `MX` record Resend displays, if the dashboard asks for one.
 5. Publish a DMARC `TXT` record at `_dmarc.<sending-domain>`. Start with `p=none` and a reporting
    mailbox you control; move to stricter policy only after the 20-message test passes.
@@ -99,8 +105,10 @@ ORDER BY created_at DESC
 LIMIT 5;
 ```
 
-3. Expect one row with `status = SENT`, `next_retry_at IS NULL`, and no row for that subject/time
-   window left in `SENDING` or `FAILED`.
+3. Expect one row with `status = SENT` and `retry_count = 0`, and no row for that subject/time
+   window left in `SENDING` or `FAILED`. `next_retry_at` may retain the enqueue-time scheduling
+   value on a `SENT` row; the success transition does not clear it, so it is not a success
+   criterion.
 
 App-enqueued invalid-recipient case:
 
