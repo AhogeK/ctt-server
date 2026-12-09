@@ -293,7 +293,8 @@ chmod +x "$installed/usr/local/bin/ctt-pgbackrest-restore-drill"
 : >"$fixture/install-calls"
 script_dir="$root/deploy/backup"
 install() {
-  local args=("$@") count=${#args[@]} dest src
+  local args=("$@")
+  local count=${#args[@]} dest src
   dest=${args[count-1]}
   src=${args[count-2]}
   printf '%s\n' "$*" >>"$fixture/install-calls"
