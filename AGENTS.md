@@ -29,6 +29,7 @@
 - **统一流水线（默认）**：计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR（可多 agent 并行在 PR 交互直至关闭） → 合并结束。提交、推送、PR 创建/合并、master 写操作按流水线与本地/CI 判据执行，不再等待用户逐次授权。review 可按需多轮进行，轮数由风险与 finding 决定，不预设只审一次。
 - **唯一人工边界**：需要用户本人输入口令、生物验证、控制台点击或提供凭据时停下并给出最小步骤；收到结果后继续流水线。重大决策（发布/回滚、网络暴露、数据迁移/删除、安全边界、不可逆副作用）仍按 R3 取证并由独立 reviewer 评审，不因为取消逐次授权而跳过。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
+- **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须同批并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
 - 代码变更同步 `gradle/libs.versions.toml` 的 `appVersion`：修复 PATCH+1、功能 MINOR+1、破坏性 MAJOR+1、开发中 `-SNAPSHOT`；全局查硬编码，代码用 `@Value("${info.app.version}")`。
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
 - 代码/配置/测试类实施第一步先起分支；例外只有只读调查与纯状态检查。未提交改动停在 develop 上会被 pull/switch/stash 搅乱，事后迁移分支也带不走构建上下文。
@@ -37,7 +38,7 @@
 - **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
 
 - **master 同步节奏**：普通代码任务只走 develop PR/审查/合并，不逐个 PR master；master 在完整阶段（P0/P1/…）收口、安全或生产热修、或 develop 积压约 10 个非 AI 提交/一周时批量 cherry-pick 非 AI 提交。批量同步仍需独立 PR、CI 全绿与全部 run 验证；AI 内容永不进 master。避免每个小阶段都等 CI 导致开发阻塞。
-- develop PR 不触发 CI（CI 只守 master 与手动触发）；master 合并后查该 merge commit 上全部 run。禁止直推 master、整分支合并 develop、git reset 到初始状态。
+- develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
 ## 3. 决策、边界与协作（R3/R7/R8/R28/R30/R32）
 
@@ -69,7 +70,7 @@
 - CI 门只挡它能挡的东西：扫描器钉版本，被扫与被证明镜像一次构建，密钥扫描按指纹允许，报告先落盘再判退出码；运维工具走 `scripts/install.sh`。
 - 本地成功前不提交、推送、开 PR。preflight 按改动范围跑门；版本-only 跳过冷解析/镜像构建；独立门并行。Testcontainers 首轮 Ryuk 失败与 clean build 零结果失败先重跑一次。
 - 验证命令必须能查到目标对象；实际行为与假设不符先打印真实状态；一次失败只证明一件事。失败断言必须断言预期退出码，127 单独失败；`set -e` 下 `output=$(cmd) || output=''`。
-- PR 等待只用 `.github/scripts/wait-for-pr.sh` 事件订阅，禁止 10 秒轮询；master 合并后用 `wait-for-head.sh` 等全部 run。
+- **失败与等待收口**：批量失败先读单个测试 XML/日志并按根因聚类，定点复现后才重跑全量门；同一根因只付一次全量成本。PR 等待用 `.github/scripts/wait-for-pr.sh` 事件订阅，醒来先读 PR/merge 状态，已合并立即停止；master 合并后用 `wait-for-head.sh <branch>` 验证该 merge commit 全部 run。案例与命令见 `.omp/notes/agent-boundaries/evidence.md` 的「效率流程」。
 - 需要用户本人操作（sudo mode、通行密钥、凭据、控制台点击）时，按当下情形从阻塞直到提交的 omp ask 表单与 `cmux notify --desktop` 桌面通知中选合适的：要收回回答用表单，只需提醒用通知，必要时两者都用；不要只留纯文本就静默等待。理由：两条通道都可用，按场景选用既能保证阻塞有回应，也避免无谓的双重打扰。
 
 ## 6. 部署、发布与可观测性（R9/R22/R27/R28）
