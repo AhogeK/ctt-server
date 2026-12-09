@@ -55,7 +55,7 @@
 - **Rehearsed before it ships.** A staging stack (`deploy/staging/`) runs the same release
   implementation on its own ports, containers and database, so a release, a rollback and a
   database restore are proven on one machine before the cutover reaches the host that serves users.
-- **Backups designed to be proven.** The encrypted pgBackRest mechanism ships with weekly fulls, daily differentials, WAL archiving, verified expiry and scratch-cluster restore drills; production installation and a live restore proof are recorded separately from the code delivery.
+- **Backups designed to be proven.** The encrypted pgBackRest mechanism ships with weekly fulls, daily differentials, WAL archiving, verified expiry and scratch-cluster restore drills; a separate weekly offsite layer streams encrypted `pg_dump` ciphertext to a restricted access host, keeps four verified copies, and alerts on failed or stale transfers. Production installation and live restore proofs are recorded separately from the code delivery.
 - **A rollback is a switch.** Production runs two colours behind the edge. A release moves the edge to the
   colour that has just been verified and keeps watching; a rollback points the edge at the colour that is
   still running the previous digest. The same scripts run on a laptop, on staging and on the deployment

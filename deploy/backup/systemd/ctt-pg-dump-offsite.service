@@ -1,0 +1,10 @@
+[Unit]
+Description=Encrypted production pg_dump copy to the access host
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ctt-pg-dump-offsite
+Nice=10
+IOSchedulingClass=idle

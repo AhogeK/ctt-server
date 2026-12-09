@@ -21,6 +21,8 @@
 readonly COSIGN_REPOSITORY='sigstore/cosign'
 readonly SOPS_REPOSITORY='getsops/sops'
 readonly DEFAULT_COSIGN_VERSION='v2.6.0'
+readonly AGE_REPOSITORY='FiloSottile/age'
+readonly DEFAULT_AGE_VERSION='v1.4.0'
 readonly DEFAULT_SOPS_VERSION='v3.13.3'
 
 set -o pipefail
@@ -54,6 +56,7 @@ asset_name() {
   case "$1" in
     cosign) printf 'cosign-%s-%s\n' "$3" "$4" ;;
     sops) printf 'sops-v%s.%s.%s\n' "${2#v}" "$3" "$4" ;;
+    age) printf 'age-v%s-%s-%s.tar.gz\n' "${2#v}" "$3" "$4" ;;
     *)
       printf 'unknown tool: %s\n' "$1" >&2
       return 1
@@ -73,11 +76,37 @@ checksums_name() {
   esac
 }
 
+# asset_digest <tool> <version> <os> <arch> → direct release-asset digest.
+# age publishes `.proof` files instead of a checksums manifest, so its digest
+# is pinned here from the release API rather than downloaded at install time.
+asset_digest() {
+  case "$1" in
+    age)
+      [ "$2" = "$DEFAULT_AGE_VERSION" ] || { printf 'unsupported age version: %s\n' "$2" >&2; return 1; }
+      case "$3/$4" in
+        linux/amd64) printf '%s\n' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' ;;
+        linux/arm64) printf '%s\n' '2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436' ;;
+        darwin/amd64) printf '%s\n' '1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade' ;;
+        darwin/arm64) printf '%s\n' '4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876' ;;
+        *)
+          printf 'no pinned digest for age %s/%s\n' "$3" "$4" >&2
+          return 1
+          ;;
+      esac
+      ;;
+    *)
+      printf 'tool %s has no direct digest pin\n' "$1" >&2
+      return 1
+      ;;
+  esac
+}
+
 # tool_repository <tool>  → the GitHub repository that publishes its releases
 tool_repository() {
   case "$1" in
     cosign) printf '%s\n' "$COSIGN_REPOSITORY" ;;
     sops) printf '%s\n' "$SOPS_REPOSITORY" ;;
+    age) printf '%s\n' "$AGE_REPOSITORY" ;;
     *)
       printf 'unknown tool: %s\n' "$1" >&2
       return 1
@@ -90,6 +119,7 @@ tool_default_version() {
   case "$1" in
     cosign) printf '%s\n' "$DEFAULT_COSIGN_VERSION" ;;
     sops) printf '%s\n' "$DEFAULT_SOPS_VERSION" ;;
+    age) printf '%s\n' "$DEFAULT_AGE_VERSION" ;;
     *)
       printf 'unknown tool: %s\n' "$1" >&2
       return 1
@@ -106,6 +136,7 @@ version_command() {
   case "$1" in
     cosign) printf 'version\n' ;;
     sops) printf -- '--version\n' ;;
+    age) printf -- '--version\n' ;;
     *)
       printf 'unknown tool: %s\n' "$1" >&2
       return 1

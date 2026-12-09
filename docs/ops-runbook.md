@@ -68,6 +68,9 @@ is never notified — it only shows up in the [dashboards](observability.md#dash
 | `TelegramDeliveryFailing` | `docker logs ctt-alertmanager 2>&1 \| grep -i telegram`, then `/api/v2/status` for the loaded receiver and the two credential files under `deploy/secrets/run/` | the page did not arrive: fix the credential or the chat id, then send a `PathCheck` alert; a failed page is an outage of the paging path itself |
 | `PgBackRestFullStale` | `pgbackrest info --output=json` plus `/var/log/pgbackrest`; compare the newest full timestamp with the weekly timer | a full was missed or failed: fix the timer/repository, then run a full backup and verify before expiry |
 | `PgBackRestCheckFailing` | the check service log, `pgbackrest check` output, archive command permissions and `/var/log/pgbackrest` | WAL is not reaching the repository: restore archiving before the next release, and treat the last good backup as the current recovery point |
+| `OffsiteDumpFailing` | `ctt_offsite_dump_status{artifact="offsite"}` and the weekly unit's journal | status `0` or absent: check the sender, recipient file, transfer key and pinned host key, then run the unit and confirm status `1` |
+| `OffsiteDumpStale` | `ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}` and the weekly unit's last successful run | no verified dump for over nine days: treat the offsite layer as missing and fix the cadence or target reachability |
+| `OffsiteDumpRetentionShort` | `ctt_offsite_dump_count{artifact="offsite"}` and the `verified` column from the list command | fewer than four verified copies for 30m: restore the cadence instead of pruning further |
 
 ### Silencing
 
@@ -226,6 +229,38 @@ lost, existing backups are unreadable; do not rotate it by editing the file in
 place. Render a new repository, prove a restore, and only then retire the old
 passphrase.
 
+### Offsite encrypted dump
+
+The offsite layer is a weekly systemd unit: production `pg_dump` streams
+through `age` with pipefail into a ciphertext on the access host. Four verified
+copies are kept. The receiver checks the SHA-256 digest, writes a sidecar,
+publishes the pair atomically and only then prunes older copies; no plaintext
+dump is written on either host. An unreachable target fails the unit and
+publishes `ctt_offsite_dump_status=0`.
+
+`deploy/backup/bin/list-backups.sh` prints both layers with symbolic names:
+
+```text
+$ deploy/backup/bin/list-backups.sh
+pgBackRest
+  stanza=ctt-prod status=1 newest_full_age_seconds=345600
+offsite
+  ctt-prod-<timestamp>.dump.age  <bytes>  <sha256>  yes
+```
+
+One offsite line appears per retained copy (four when healthy): name, size,
+SHA-256 digest and a `verified` flag. The flag means the receiver's sidecar
+digest matched the ciphertext; it is not a restore result. The command prints
+no paths, hosts, accounts or key identifiers.
+
+To recover, the offline recovery-key holder decrypts one retained ciphertext on
+a recovery machine and restores it into a scratch cluster with the restore
+drill. Keep the drill as the proof: matching digests and a `verified yes` line
+prove transfer integrity only, not that the data can be restored. Dumps carry
+audit rows and encrypted OAuth/TOTP material, so all four weekly copies are
+secret-bearing and live for about 28 days before pruning. Deletion happens only
+after a new copy has been verified and published; the deployment and access
+hosts never hold the private key.
 
 ```bash
 # Only needed on a host that pulls by hand rather than through the job.
@@ -263,20 +298,22 @@ it applies to this host once it runs two slots.
 
 ### Installing the verification tools
 
-Two binaries do the verification work: `cosign` checks the image signature and
-the provenance attestation, and `sops` decrypts the secret payloads during a
-render. Install both from the repository rather than from a release page:
+Three binaries do the verification work: `cosign` checks the image signature and
+the provenance attestation, `sops` decrypts the secret payloads during a render,
+and `age` encrypts the weekly offsite dump. Install them from the repository
+rather than from a release page:
 
 ```bash
-scripts/install.sh                      # both, into ~/.local/bin
-scripts/install.sh --tool cosign        # one of them
+scripts/install.sh                      # all three, into ~/.local/bin
+scripts/install.sh --tool cosign        # one tool
 scripts/install.sh --verify-only        # what is installed, download nothing
 ```
 
-The script pins a version per tool (`v2.6.0` for cosign, `v3.13.3` for sops),
-resolves the release asset name from a table — both projects publish a bare
-binary, but cosign's name carries no version and sops' repeats it — verifies the
-digest against the checksums file the project publishes, stages the file beside
+The script pins a version per tool (`v2.6.0` for cosign, `v3.13.3` for sops and
+`v1.4.0` for age), resolves the release asset name from a table — cosign and
+sops publish bare binaries with different naming rules, while age publishes a
+tar archive with no checksums manifest — verifies the digest against the
+project's published checksums or pinned release digest, stages the binary beside
 the destination and renames it over the old one (a rename is atomic, so a failed
 download or an interrupted copy cannot replace a working binary with a broken
 one), and then runs the binary's own version command to prove it. It never uses

@@ -7,7 +7,7 @@
 
 | | |
 | --- | --- |
-| 版本 | `0.122.3`（`gradle/libs.versions.toml` 的 `appVersion`；依赖升级并补齐插件 marker 双校验和） |
+| 版本 | `0.123.0`（`gradle/libs.versions.toml` 的 `appVersion`；异地加密备份） |
 | 领域知识 | 见 [`domains/README.md`](domains/README.md)：`stats-aggregation` / `leaderboard` / `sync-protocol` / `api-contract` / `auth-lifecycle` |
 | 已交付能力 | 同步引擎（LWW + 游标 + 分页）、统计聚合、排行榜、成就系统、认证（JWT/API Key/OAuth/两步验证/通行密钥）、审计与限流（含 180 天保留策略，ADR-0002）、liveness/readiness health 探针、Prometheus 指标出口（回环管理端口）、六个业务指标（同步、限流、邮件、排行榜、审计）、W3C 追踪与 OTLP 导出、部署机观测栈（Prometheus/Alertmanager/Grafana/Loki/Tempo/Alloy + 四类 exporter，30 天保留）、日志用户维度（`userId` 进 MDC，请求结束清理）、告警规则（12 条：p95 300ms/5xx 0.5%/429/DB 池/磁盘/outbox 最老待发/排行榜陈旧/审计掉行/公网单点/隧道中断/证书 14 天/Telegram 投递失败）、Grafana 面板 as code（请求/后台/边缘与宿主机三份，随栈自动出现，每块画告警阈值的契约线）、值班路径（规则按 blast radius 定级，critical/warning 经 Alertmanager 原生 Telegram 集成投递到操作者的私聊与工作群，文件凭证、零新增依赖、已在生产通道实测送达，info 只看面板；两条抑制；投递失败本身有告警；runbook 首章 `Alerts and on-call`）、CI 质量门与供应链证据（GitHub Actions 四个 job（格式与测试、迁移兼容、密钥、供应链证据）：格式、全量测试与覆盖率、SOPS 渲染与 0440 断言、gitleaks 全历史按指纹允许、Trivy 文件系统、单次构建的 OCI 镜像 + SLSA v1 来源证明 + 镜像扫描 + CycloneDX SBOM；Jenkins 改为文件凭证 + `render.sh`，不再落明文 `.env`） |
 | 镜像发布与签名 | `publish.yml` 在 master 与 `v*` 上单次构建推 GHCR，用 keyless OIDC 证书签 **digest**，并把 BuildKit 的证明从 build metadata 取出、用 `cosign attest` 重新绑到被签的 digest（注册表不把 buildx 的内联证明暴露给 cosign）；`deploy/verify-image.sh` 钉 workflow 身份与 issuer、拒绝 tag 引用；**首次发布与部署机验证均已通过**；Jenkins 以 `--no-build` 按 digest 部署，部署前先登录注册表（缺凭证时提示包需可公开拉取）；镜像 tag 语义按注册表实测校正——`latest` 只跟发布走（分支构建不动它）、`sha-<short>` 会被后续构建覆盖、镜像 tag 名是 `X.Y.Z`（无 `v`），部署与回滚一律用 digest |
@@ -21,6 +21,7 @@
 | 依赖来源与本地门禁 | 依赖从 Google 的 Maven Central 镜像解析（`gradle.properties` 的 `artifactMirrorUrl` + `settings.gradle.kts` 的 `dependencyResolutionManagement`，`FAIL_ON_PROJECT_REPOS` 禁止项目级仓库）；插件**不**镜像——Plugin Portal 重写 marker POM，同一坐标两份不同 sha256 会让校验和验证失败或放宽。镜像构建拆成「依赖层（`downloadDependencies`）+ 编译层」两个**普通层**（cache mount 不随 `--cache-to` 导出、fresh runner 为空且遮住层内缓存），流水线 `--cache-to mode=max`；实测冷构建 2m56s → 二次 13.7s、`--network none` 12.1s，依赖层 412 MB。本地门禁 `scripts/preflight.sh`（按变更范围跑格式化/全套件/镜像构建，`--master` 拒绝 AI 路径）+ `.githooks/{pre-commit,pre-push}` + `.github/scripts/wait-for-head.sh`（按 `headSha` 认领自己那一轮并断言结论） |
 | 容器镜像来源 | 测试容器与构建基础镜像都改走 Google 的 Docker Hub 镜像：工作流级 `TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io/`（Testcontainers 改写它拉的每个镜像，Ryuk 旁车也算），builder 用 `buildkitd-config-inline` 把 `docker.io` 的首选指向同一库、取不到回落到 Docker Hub。两个基础镜像的 manifest digest 与 Docker Hub 完全一致（`eclipse-temurin:25-jdk` `sha256:884a2f86…`、`25-jre-noble` `sha256:e3b6f788…`） |
 | 加密备份（P4.1 完成） | `deploy/backup/` 五个可执行脚本（archive wrapper、backup/check/metrics/restore drill）已入库；stanza 模板、root-only installer 与 systemd 三个 service/timer；生产 SOPS 专用 passphrase，通用 renderer 跳过，专用脚本只写一个 `0440` include；node_exporter textfile 与两条告警。count 保留 3 个成功全量、`expire-auto=n`、verify 成功后才 expire。恢复脚本用 `pg_config` 定位版本化二进制与 Debian 配置目录，生成 scratch 配置，支持 `time`/`lsn`；部署机 `pgbackrest check` exit 0，LSN `0/07000138` 真实 PITR 得到 `flyway=20261105120000`、`audit_logs=1`、`tables=19` 并清理。`pgbackrest-test` 46/0、`remote-sudo-test` 9/0；新增 `scripts/remote-sudo.sh` 复用认证 tmux pane。PR 复审后把 archive 配置抽成 `pgbackrest_render_postgres_config`，测试断言真实生成内容而不是 installer 源文本；文档不保留宿主家目录，安装注释不再写逐次授权。跨机副本归 P4.2 |
+| 异地加密备份（P4.2 完成） | `deploy/backup/` 新增 pg-dump producer/receiver/list、backup-only age 公钥与用户级 service/timer；`pg_dump -Fc -Z6 | age -r` 流式加密，无明文文件；接入机 least-privileged 账户用 forced command 只接受 put/list，远端重算 SHA-256、匹配后原子落位，只验证过的副本计入保留 4 份。`scripts/install.sh` 钉 age `v1.4.0` 并以发布包 digest 验证；compose 为 offsite textfile 指标增加第二个只读目录，三条规则分别盯失败/陈旧/份数不足。真实生产库两次 dump verified 且列表显示两份产物，再三次后稳定 4 份；不可达目标退出 255、status=0、不删旧份，恢复后 status=1；timer active、Prometheus reload 200 并查到指标。最终双轴评审的四项硬 finding 已修复并复测；`pg-dump-offsite-test` 50/0、`install-functions-test` 51/0、`pgbackrest-test` 46/0、promtool 17 rules + tests PASS、`scripts/preflight.sh --base develop` green。私钥只在操作机，仓库只提交公钥/脚本/规则/文档。Digest 只证明传输完整性，可恢复性由 P4.3 恢复演练证明 |
 
 ## 版本里程碑
 
@@ -30,6 +31,7 @@
 | 版本 | 日期 | 主线交付 |
 | --- | --- | --- |
 | `0.122.3` | 2026-12-09 | fix(deps): upgrade Gradle, Spring Boot and test dependencies |
+| `0.123.0` | 2026-12-09 | feat(backup): add encrypted offsite pg_dump copies |
 | `0.122.1` | 2026-12-08 | fix(backup): verify real PITR, isolate scratch config, and ship backup scripts |
 | `0.121.11` | 2026-12-08 | chore(ci): route Renovate updates to develop with trigger-truthful CI evidence |
 | `0.121.1` | 2026-11-26 | fix(deploy): keep the colours off the ports other services own
