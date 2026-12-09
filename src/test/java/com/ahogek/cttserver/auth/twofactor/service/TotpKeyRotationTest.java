@@ -18,7 +18,8 @@ class TotpKeyRotationTest {
 
     private static final String CURRENT_KEY = key("0123456789abcdef0123456789abcdef");
     private static final String PREVIOUS_KEY = key("fedcba9876543210fedcba9876543210");
-    private static final String SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    private static final String SECRET =
+            "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // gitleaks:allow synthetic TOTP fixture
 
     @Test
     @DisplayName("Should decrypt a secret encrypted with the current key")
