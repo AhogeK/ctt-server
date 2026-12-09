@@ -18,7 +18,7 @@
     - 误用废弃 `ctt-server-test` 触发 #55，bridge loopback 使观察窗失败、回切完成；reviewer 判 `CHANGES REQUIRED`。`ctt-server-prod` 已建、废弃 job 已删、`DEPLOY_HOST` 统一端点，回滚失败不再静默。
 - [2026-12-07] - 子 agent 交互与 P3.8 首发：eval `agent()` 句柄 `.send()`、`agent://<id>`/`?progress`/`agent://all` 是显式通道；已观察到 P38ReleaseOwner 向 Main 请求决策并收到回传，缺信息先互问而不是失败后再派。P3.8 首发 Jenkins `ctt-server-prod` #4 用验签 digest 部署 blue（300 s / 29 样本、probe=1、5xx=0、p95≈8.2 ms），#5 同 digest 发布 green（p95≈8.3 ms），#6 回滚 blue（p95≈6.7 ms，EXIT=0）；docker inspect、Caddy admin、Prometheus 复核通过，两色 healthy，浏览器/worktree 已清理，master 未动。无代码变更，不 bump 版本。
 - [2026-12-08] - AGENTS 重组、并发边界与 preflight：AGENTS 按分组保留核心规则，AI 证据事故移到 `.omp/notes/agent-boundaries/evidence.md`，产物按 `.omp/<category>/<topic>/` 命名；核心边界含分支按性质决定、release/hotfix 只在真场景、R10 计划账本与待办自洽。验收/合并用 `.worktrees/<task>/` 隔离，develop PR 不触发 CI；preflight 精确触发并并行化（22s / 2m41s green），CI waiter 改事件订阅，develop push/PR CI 关闭、CI 只守 master。
-- [2026-12-09] - P4.2 隐私收口：修复分支被重写并 force-push，PR #95 的三个 commit 逐个检查 0 个宿主 IP/家目录命中；双 reviewer APPROVE 后合并 develop。当前树剩余一处归档家目录路径已脱敏；已发布 develop/master 历史的重写另由两名独立 reviewer 评估，不单人改写 tag/PR 基线。新增边界：AI 记忆/归档与提交信息不写宿主定位事实。
+- [2026-12-09] - P4.2 隐私收口：修复分支重写并 force-push，PR #95 的三个 commit 逐个检查 0 个宿主 IP/家目录命中；双 reviewer APPROVE 后合并 develop。当前树归档家目录与 Telegram chat id 已前向脱敏，develop 有两个 AI-only 收口提交。已发布 develop/master 历史经 `HistoryRewriteLogic` 与 `HistoryRewriteSecurity` 独立评审并直接互议，一致判定不重写：公开 PR refs/时间线、CI provenance 与克隆无法靠分支重写清除，改写只破坏 SHA 与审计链；残余暴露按已披露处理，具体事实放私有 incident 记录，公开安全文档只写机制不含值。
 ---
 
 > **归档**：更早的条目已按月归档至 `memory-bank/archive/activeContext-YYYY-MM.md`（R13 冷数据），本文件只保留最近 30 天热条目。
