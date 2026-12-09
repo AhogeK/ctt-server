@@ -158,6 +158,33 @@ sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
   --expect-table-list /path/to/expected-tables.txt
 ```
 
+To make a drill archiveable, add `--compare-counts`. The script reads
+`audit_logs` and `coding_sessions` counts from the live database and from the
+restored scratch cluster, computes each delta as restored minus live, and fails
+when either delta is not zero. It writes a record from
+`deploy/backup/templates/restore-drill-record.md.example` with a red or green
+verdict, both counts, both deltas, the target and the cleanup state. Pass
+`--record FILE` for the archive location; without it the default is
+`.omp/acceptance/<UTC-date>/p4-3-restore-drill.md` relative to the working
+directory. `--live-db`, `--restored-db` and `--record-template` override the
+defaults when a host uses different database names or a local template.
+
+```bash
+sudo /usr/local/bin/ctt-pgbackrest-restore-drill \
+  --pgdata /var/lib/postgresql/ctt-pgbackrest-drill-$(date -u +%Y%m%dT%H%M%SZ) \
+  --target-type lsn --target '0/07000138' --yes \
+  --compare-counts --record /path/to/archive/restore-drill.md
+```
+
+Keep the record outside `docs/`: it contains the scratch data directory and
+other deployment-side paths. A non-zero delta writes a red record, leaves the
+previous green record untouched, and exits non-zero. A zero delta writes a
+green record. Both paths stop the scratch cluster and remove the temporary
+socket through the script's exit trap; the restored data directory itself is
+left for inspection and must be deleted by the operator after filing the
+record. Never treat a drill as successful from the exit status alone if the
+record is missing or still shows a non-zero delta.
+
 The expected values are optional; when supplied, a mismatch fails the drill
 after the scratch cluster is stopped. The expected table-list file contains
 sorted `public` table names, one per line; the script compares the restored
