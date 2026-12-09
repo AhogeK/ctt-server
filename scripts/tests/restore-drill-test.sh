@@ -185,6 +185,8 @@ assert_eq 'the green record is unchanged after a red drill' "$green_text" "$(cat
 red_text=$(cat "$red_path" 2>/dev/null || true)
 assert_contains 'red record reports a red verdict' "$red_text" 'verdict: red'
 assert_contains 'red record reports the negative audit delta' "$red_text" '| audit_logs | 8 | 7 | -1 |'
+assert_contains 'red record states cleanup is pending' "$red_text" 'cleanup pending; see run output'
+assert_not_contains 'red record does not claim a completed stop' "$red_text" 'scratch cluster stopped by cleanup trap'
 assert_not_contains 'red record has no unresolved template field' "$red_text" '{{'
 assert_contains 'mismatch stops the scratch cluster' "$(cat "$fixture/mismatch.pgctl")" '-m immediate -w stop'
 

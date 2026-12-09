@@ -97,7 +97,7 @@ render_record() {
 red() {
   local reason=$1
   if [ "$record_state" != "red" ]; then
-    render_record red 'scratch cluster stopped by cleanup trap' || true
+    render_record red 'cleanup pending; see run output' || true
   fi
   printf 'RESTORE: RED (%s)\n' "$reason" >&2
   exit 1
