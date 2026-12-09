@@ -89,6 +89,25 @@ class MailOutboxTest {
         }
 
         @Test
+        @DisplayName("records a permanent failure once without scheduling a retry")
+        void shouldCancelPermanently_withoutRetry() {
+            // Given
+            var outbox = createPendingOutbox();
+            outbox.markSending();
+
+            // When
+            outbox.markPermanentFailure("550 permanent");
+
+            // Then
+            assertThat(outbox.getStatus()).isEqualTo(MailOutboxStatus.CANCELLED);
+            assertThat(outbox.getRetryCount()).isEqualTo(1);
+            assertThat(outbox.getLastError()).isEqualTo("550 permanent");
+            assertThat(outbox.getNextRetryAt()).isNull();
+            assertThat(outbox.getBodyHtml()).isNull();
+            assertThat(outbox.getBodyText()).isNull();
+        }
+
+        @Test
         @DisplayName("CANCELLED can transition to SENDING (no validation in markSending)")
         void shouldAllowSendingFromCancelledState() {
             // Given

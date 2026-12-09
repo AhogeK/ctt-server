@@ -101,6 +101,9 @@ public class ProductionConfigurationGuard implements InitializingBean {
         checkSecret(environment, "spring.data.redis.password", 0, violations);
         checkSecret(environment, "spring.mail.password", 0, violations);
         checkSecret(environment, "ctt.security.two-factor.encryption-key", 32, violations);
+        checkOptionalSecret(environment, "ctt.security.jwt.previous-secret-key", 32, violations);
+        checkOptionalSecret(
+                environment, "ctt.security.two-factor.previous-encryption-key", 32, violations);
         checkManagementSurface(environment, violations);
         checkTracingSurface(environment, violations);
         return violations;
@@ -171,6 +174,15 @@ public class ProductionConfigurationGuard implements InitializingBean {
         if (DEVELOPMENT_SECRETS.contains(value.toLowerCase(Locale.ROOT))
                 || DEVELOPMENT_WORD.matcher(value).find()) {
             violations.add("`" + key + "` still carries a development value");
+        }
+    }
+
+    /** An unset overlap key is the steady state; a configured one must still be a real secret. */
+    private static void checkOptionalSecret(
+            Environment environment, String key, int minimumLength, List<String> violations) {
+        String value = environment.getProperty(key);
+        if (value != null && !value.isBlank()) {
+            checkSecret(environment, key, minimumLength, violations);
         }
     }
 

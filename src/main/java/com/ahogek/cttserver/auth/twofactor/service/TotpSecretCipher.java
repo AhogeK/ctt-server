@@ -16,8 +16,8 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Encrypts TOTP secrets at rest with AES-256-GCM.
  *
- * <p>Ciphertext format: {@code v1:<base64 iv>:<base64 ciphertext>}. The version prefix leaves room
- * for a future key rotation without guessing how an old value was produced.
+ * <p>Ciphertext format: {@code v1:<base64 iv>:<base64 ciphertext>}. During rotation a previous key
+ * is also tried on decryption, so stored secrets stay readable until they are re-encrypted.
  *
  * @author AhogeK [ahogek@gmail.com]
  * @since 2026-10-30
@@ -31,13 +31,20 @@ public class TotpSecretCipher {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SecretKeySpec key;
+    private final SecretKeySpec previousKey;
 
     public TotpSecretCipher(TwoFactorProperties properties) {
-        this.key = new SecretKeySpec(Base64.getDecoder().decode(properties.encryptionKey()), "AES");
+        this.key = decodeKey(properties.encryptionKey());
+        String previous = properties.previousEncryptionKey();
+        this.previousKey = previous == null || previous.isBlank() ? null : decodeKey(previous);
+    }
+
+    private static SecretKeySpec decodeKey(String value) {
+        return new SecretKeySpec(Base64.getDecoder().decode(value), "AES");
     }
 
     /**
-     * Encrypts a plaintext secret.
+     * Encrypts a plaintext secret with the current key.
      *
      * @param plaintext the TOTP secret
      * @return versioned ciphertext
@@ -60,26 +67,45 @@ public class TotpSecretCipher {
     }
 
     /**
-     * Decrypts a versioned ciphertext.
+     * Decrypts a versioned ciphertext with the current key, then with the previous key during a
+     * rotation.
      *
      * @param ciphertext the stored value
      * @return the plaintext secret
-     * @throws IllegalArgumentException when the value is malformed, tampered with, or uses an
-     *     unsupported version
+     * @throws IllegalArgumentException when the value is malformed, tampered with, uses an
+     *     unsupported version, or neither configured key can decrypt it
      */
     public String decrypt(String ciphertext) {
         String[] parts = ciphertext == null ? new String[0] : ciphertext.split(":", 3);
         if (parts.length != 3 || !VERSION.equals(parts[0])) {
             throw new IllegalArgumentException("Unsupported TOTP ciphertext");
         }
+        byte[] iv;
+        byte[] encrypted;
         try {
-            byte[] iv = Base64.getDecoder().decode(parts[1]);
-            byte[] encrypted = Base64.getDecoder().decode(parts[2]);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-            return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            iv = Base64.getDecoder().decode(parts[1]);
+            encrypted = Base64.getDecoder().decode(parts[2]);
+        } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid TOTP ciphertext", e);
         }
+        try {
+            return decryptWith(key, iv, encrypted);
+        } catch (GeneralSecurityException | IllegalArgumentException currentFailure) {
+            if (previousKey == null) {
+                throw new IllegalArgumentException("Invalid TOTP ciphertext", currentFailure);
+            }
+            try {
+                return decryptWith(previousKey, iv, encrypted);
+            } catch (GeneralSecurityException | IllegalArgumentException previousFailure) {
+                throw new IllegalArgumentException("Invalid TOTP ciphertext", previousFailure);
+            }
+        }
+    }
+
+    private String decryptWith(SecretKeySpec key, byte[] iv, byte[] encrypted)
+            throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
+        return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
     }
 }

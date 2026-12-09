@@ -256,3 +256,49 @@ groups:
             The last pgBackRest check did not pass. WAL archiving or the
             repository is broken; fix it before the next release. See
             docs/ops-runbook.md#backups-and-restore.
+
+      # The producer publishes status on every exit path, including a missing
+      # state file. `absent` covers a timer that never ran at all; both are a
+      # broken offsite layer, not a quiet healthy one.
+      - alert: OffsiteDumpFailing
+        expr: >-
+          ctt_offsite_dump_status{artifact="offsite"} == 0
+          or absent(ctt_offsite_dump_status{artifact="offsite"})
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: The encrypted offsite dump failed
+          description: >-
+            The last encrypted dump did not reach the access host, or its status
+            metric is missing. Read the producer journal and restore the copy
+            path before relying on off-host recovery. See
+            docs/observability.md#alerting.
+
+      - alert: OffsiteDumpStale
+        expr: >-
+          time() - ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"} > 9 * 86400
+          or absent(ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The encrypted offsite dump is stale or missing
+          description: >-
+            No verified offsite dump has been published for over nine days, or
+            the success timestamp is absent. Check the weekly timer and the
+            remote receiver; see docs/observability.md#alerting.
+
+      - alert: OffsiteDumpRetentionShort
+        expr: >-
+          ctt_offsite_dump_count{artifact="offsite"} < 4
+          and ctt_offsite_dump_count{artifact="offsite"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Fewer than four verified offsite dumps are retained
+          description: >-
+            The access host holds fewer than four verified copies. Confirm the
+            receiver completed a verified publish before any cleanup ran; see
+            docs/observability.md#alerting.

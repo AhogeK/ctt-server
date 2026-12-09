@@ -241,6 +241,27 @@ class ProductionConfigurationGuardTest {
     }
 
     @Test
+    void shouldRejectPreviousJwtKey_whenItCarriesADevelopmentValue() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty(
+                "ctt.security.jwt.previous-secret-key", "dev-0123456789abcdef0123456789abcdef");
+
+        assertThat(violations(environment))
+                .anyMatch(it -> it.contains("ctt.security.jwt.previous-secret-key"));
+    }
+
+    @Test
+    void shouldRejectPreviousTotpKey_whenItCarriesADevelopmentValue() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty(
+                "ctt.security.two-factor.previous-encryption-key",
+                "dev-0123456789abcdef0123456789abcdef");
+
+        assertThat(violations(environment))
+                .anyMatch(it -> it.contains("ctt.security.two-factor.previous-encryption-key"));
+    }
+
+    @Test
     void shouldNotThrow_whenTheConfigurationPasses() {
         new ProductionConfigurationGuard(productionEnvironment()).afterPropertiesSet();
     }

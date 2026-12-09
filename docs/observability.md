@@ -404,6 +404,9 @@ capacity pressure and a degraded-but-working feature are `warning`; derived data
 | `TelegramDeliveryFailing` | `critical` | `alertmanager_notifications_failed_total{integration="telegram"}` | any increase over 10m, sustained 5m | at least one delivery attempt was rejected — a wrong or missing bot token, a revoked chat, or the Bot API refusing the message. Alertmanager retries on its own, so a single rejection can still end up delivered; the counter counts attempts, not lost pages |
 | `PgBackRestFullStale` | `warning` | `ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"}` | > 8 days for 10m | a weekly full was missed or the repository stopped recording successful fulls |
 | `PgBackRestCheckFailing` | `critical` | `ctt_pgbackrest_status{stanza="ctt-prod"}` | `== 0` for 10m | the check wrapper failed; WAL archiving or the repository is broken. The status is published on failure too, so a broken check cannot leave the last green sample in place |
+| `OffsiteDumpFailing` | `critical` | `ctt_offsite_dump_status{artifact="offsite"}` | `== 0`, or series absent, for 10m | a weekly dump or transfer failed; the unit fails and publishes status `0`, so a broken run cannot leave a green sample |
+| `OffsiteDumpStale` | `warning` | `time() - ctt_offsite_dump_last_success_timestamp_seconds{artifact="offsite"}` | > 9d, or series absent, for 10m | no verified dump has landed in over nine days, allowing for one missed weekly run |
+| `OffsiteDumpRetentionShort` | `warning` | `ctt_offsite_dump_count{artifact="offsite"}` | < 4 for 30m | fewer than four verified copies remain; pruning cannot explain a shortfall |
 
 Until the application is deployed (P3), the `ctt-server` job has no targets, so the application
 rules have no series and stay inactive rather than firing on missing data; the edge rules (public
@@ -443,6 +446,27 @@ sample in place. The observability stack mounts
 `/var/lib/node_exporter/textfile_collector` read-only for node_exporter and
 writes the file as `postgres`, mode `0644`. A new stanza name must be updated in
 the rules, their tests and these metric labels together.
+
+The weekly offsite dump uses a separate textfile, `offsite-dump.prom`, so the
+two backup layers can fail independently. The sender writes a temporary file
+and renames it into place on every exit, including failure; node_exporter reads
+it read-only like the pgBackRest file. Compose adds a second textfile flag and
+mounts the deployment user's `~/.local/state/ctt-backup/metrics` directory;
+create that directory before recreating `node-exporter`, otherwise the mount is
+created as root and the sender cannot write its metrics.
+
+| Metric | Meaning |
+| --- | --- |
+| `ctt_offsite_dump_status` | `1` only after the receiver verified and published the upload; `0` after any failure, including an unreachable target |
+| `ctt_offsite_dump_last_success_timestamp_seconds` | Unix time of that last successful run; `0` when none has succeeded |
+| `ctt_offsite_dump_count` | verified copies retained after pruning; the retention target is four |
+| `ctt_offsite_dump_age_seconds` | age of the last success; `+Inf` before the first one |
+
+All four carry the single fixed label `artifact="offsite"`. Their alert
+annotations name the condition and the threshold only — no path, hostname,
+account or fingerprint — so a dashboard or page cannot leak deployment details
+through the metrics channel. The three offsite rules in the Alerting table sit
+beside the pgBackRest rules and follow the same reload and test path.
 
 ### Who gets told
 

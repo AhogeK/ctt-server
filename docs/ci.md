@@ -359,15 +359,18 @@ anything the mirror does not carry.
 ## Before the change leaves the machine
 
 `scripts/preflight.sh` runs what CI runs, scoped to what changed: formatting
-always, the full suite when code changed, a cold resolve when the resolution
-wiring changed, the image when a build input changed, the migration gates when
-the schema or one of those gates changed, the pgBackRest shell tests and pinned
-promtool rule checks when backup code or alert rules changed, and — with
-`--master` — a refusal to carry AI-only paths into a branch bound for master.
-Normal feature branches are compared with `origin/develop`; a master-sync branch cut from `origin/master`
-must pass `--base origin/master`, otherwise the default range describes the
-develop/master divergence and falsely rejects AI paths that are not part of the
-sync. A version-only change to `gradle/libs.versions.toml` does not trigger
+and the deployment-facts privacy scan always (the scan prints class and
+`file:line` only, never the matched value), the full suite when code changed,
+a cold resolve when the resolution wiring changed, the image when a build input
+changed, the migration gates when the schema or one of those gates changed,
+the pgBackRest shell tests and pinned promtool rule checks when backup code or
+alert rules changed, and — with `--master` — a refusal to carry AI-only paths
+into a branch bound for master. The scan is paired with its behavior test; both
+run on every preflight. A master-sync push still needs explicit
+`--base origin/master --master`, because the default `origin/develop` range
+would otherwise describe the develop/master divergence and falsely reject AI
+paths that are not part of the sync.
+A version-only change to `gradle/libs.versions.toml` does not trigger
 resolution or the image build: the catalog is compared with `appVersion`
 removed. Independent gates start in parallel and all must pass before the
 single verdict, `PREFLIGHT: green` or `PREFLIGHT: RED`. The repository installs
@@ -392,7 +395,7 @@ byte-identical copy answered is not part of that claim.
 
 
 ```bash
-git config core.hooksPath .githooks   # pre-commit: preflight for code, formatting for docs; pre-push: preflight
+git config core.hooksPath .githooks   # pre-commit: privacy scan, then preflight for code or formatting for docs; pre-push: preflight (master sync: pass --base origin/master --master explicitly)
 ```
 
 A green pipeline is a claim, and the person who pushed owns it:
@@ -495,7 +498,14 @@ PostgreSQL and Redis containers, and parallel forks would multiply them.
 | secrets | the fingerprint is new: remove the value and rotate it — the allowlist is not the fix |
 | filesystem scan | the target path is in `build/trivy-fs.json`; upgrade the dependency or drop the manifest |
 | provenance | the build ran without `--provenance=mode=max`, or the attestation names a digest missing from the layout |
-| image scan | `build/trivy-image.json` names the package and the fixed version; bump the base image or the dependency |
+| image scan | `build/trivy-image.json` names the package and the fixed version. For an OS package shipped by the base image, refresh the installed runtime packages in the Dockerfile instead of suppressing the finding; for an application dependency, bump that dependency |
+
+`apt-get update` only refreshes package metadata, so it cannot clear a
+vulnerability already installed in the base image. When the image scan names a
+package such as `libc6`, run a noninteractive `apt-get upgrade` in the runtime
+layer after `apt-get update`, then install the runtime dependencies and remove
+the apt lists as before. A Trivy suppression would hide the CVE while leaving
+the vulnerable binary in the shipped image.
 
 A red check that the commit cannot explain is usually the runner, not the tree.
 Two failures have actually happened: `Received status code 429 from server: Too

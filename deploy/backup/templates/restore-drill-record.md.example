@@ -1,0 +1,18 @@
+# Restore drill record
+
+- date: {{DATE}}
+- operator: {{OPERATOR}}
+- backup target: {{TARGET_TYPE}} {{TARGET}}
+- source PGDATA: {{LIVE_PGDATA}}
+- scratch PGDATA: {{PGDATA}}
+- PostgreSQL version: {{PG_VERSION}}
+
+| Table | Live rows | Restored rows | Delta |
+|---|---:|---:|---:|
+| audit_logs | {{LIVE_AUDIT_LOGS}} | {{RESTORED_AUDIT_LOGS}} | {{AUDIT_DELTA}} |
+| coding_sessions | {{LIVE_CODING_SESSIONS}} | {{RESTORED_CODING_SESSIONS}} | {{CODING_SESSIONS_DELTA}} |
+
+- verdict: {{VERDICT}}
+- cleanup: {{CLEANUP}}
+
+Operator note: confirm the scratch cluster is stopped and no WAL was archived before filing this record.

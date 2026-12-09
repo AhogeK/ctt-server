@@ -167,6 +167,22 @@ public class MailOutbox {
     }
 
     /**
+     * Records one non-retryable delivery attempt and moves the message to {@code CANCELLED}.
+     *
+     * <p>Used for SMTP 5xx replies and local message-construction errors: the same request cannot
+     * succeed without changing it, so the outbox must not poll it again or spend provider quota.
+     * The attempt is counted once, and any stale retry time is cleared.
+     *
+     * @param error sanitized classifier label, never raw provider message text
+     */
+    public void markPermanentFailure(String error) {
+        this.retryCount++;
+        this.lastError = error;
+        this.nextRetryAt = null;
+        cancel();
+    }
+
+    /**
      * Transitions to {@code CANCELLED} from any non-terminal state.
      *
      * @throws IllegalStateException if the current status is already terminal (SENT or CANCELLED)

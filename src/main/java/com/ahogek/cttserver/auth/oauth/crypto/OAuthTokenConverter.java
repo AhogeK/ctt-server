@@ -5,6 +5,7 @@ import com.ahogek.cttserver.common.exception.InternalServerErrorException;
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,10 +28,10 @@ public class OAuthTokenConverter implements AttributeConverter<String, String> {
 
     private static final Logger log = LoggerFactory.getLogger(OAuthTokenConverter.class);
 
-    private OAuthTokenEncryptor encryptor;
+    @Nullable private OAuthTokenEncryptor encryptor;
 
-    @Autowired
-    public void setEncryptor(OAuthTokenEncryptor encryptor) {
+    @Autowired(required = false)
+    public void setEncryptor(@Nullable OAuthTokenEncryptor encryptor) {
         this.encryptor = encryptor;
     }
 

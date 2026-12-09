@@ -1,0 +1,8 @@
+[Timer]
+OnCalendar=Sun 03:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=ctt-pg-dump-offsite.service
+
+[Install]
+WantedBy=timers.target

@@ -10,6 +10,8 @@
 #
 # Scope follows the change, so a documentation commit does not wait minutes:
 #   always           spotlessCheck — cheapest gate, most common red
+#   always           deployment-facts scan + behavior test — fast privacy gate
+#                    before any push/PR, with no matched values in output
 #   code changed     ./gradlew build — tests, coverage thresholds, check
 #   migration        ./scripts/check-migrations.sh, then the two-version drill
 #                    — a migration the running version cannot survive fails
@@ -138,7 +140,7 @@ else
   matches '^(\.github/workflows/ci\.yml$|Jenkinsfile$|scripts/tests/ci-workflow-boundary-test\.sh$)' && boundary_changed=1
   # Operational scripts fail on the host, not in a Java test: backup guards and
   # the tmux-based sudo bridge both need their shell behaviour tested.
-  matches '^(deploy/backup/|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/pgbackrest\.sh$|scripts/remote-sudo\.sh$|scripts/tests/pgbackrest-test\.sh$|scripts/tests/remote-sudo-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
+  matches '^(deploy/backup/|deploy/observability/docker-compose\.yaml$|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/(pgbackrest|pg-dump-offsite)\.sh$|scripts/remote-sudo\.sh$|scripts/tests/(pgbackrest|pg-dump-offsite|remote-sudo|restore-drill)-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
     backup_changed=1
 fi
 
@@ -194,6 +196,8 @@ if [ "$master" -eq 1 ]; then
   echo "checked: the range carries no AI-only paths"
 fi
 
+run "deployment facts" ./scripts/check-deployment-facts.sh --base "$base"
+run "deployment facts test" ./scripts/tests/check-deployment-facts-test.sh
 run "format" ./gradlew -q spotlessCheck
 if [ "$boundary_changed" -eq 1 ]; then
   run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh
@@ -211,7 +215,9 @@ else
 fi
 if [ "$backup_changed" -eq 1 ]; then
   run "pgbackrest scripts" ./scripts/tests/pgbackrest-test.sh
+  run "pg-dump-offsite scripts" ./scripts/tests/pg-dump-offsite-test.sh
   run "remote sudo" ./scripts/tests/remote-sudo-test.sh
+  run "restore drill" ./scripts/tests/restore-drill-test.sh
   run "promtool rules" docker run --rm --entrypoint promtool \
     -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
     "$promtool_image" check rules /etc/prometheus/rules/alerts.yml

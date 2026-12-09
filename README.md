@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3DA639.svg?style=flat-square" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Java-25-E76F00?style=flat-square&logo=openjdk&logoColor=white" alt="Java 25">
-  <img src="https://img.shields.io/badge/Spring_Boot-4.1.2-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1.2">
+  <img src="https://img.shields.io/badge/Spring_Boot-4.2.0-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.2.0">
   <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL">
   <img src="https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white" alt="Redis">
 </p>
@@ -55,7 +55,7 @@
 - **Rehearsed before it ships.** A staging stack (`deploy/staging/`) runs the same release
   implementation on its own ports, containers and database, so a release, a rollback and a
   database restore are proven on one machine before the cutover reaches the host that serves users.
-- **Backups designed to be proven.** The encrypted pgBackRest mechanism ships with weekly fulls, daily differentials, WAL archiving, verified expiry and scratch-cluster restore drills; production installation and a live restore proof are recorded separately from the code delivery.
+- **Backups designed to be proven.** The encrypted pgBackRest mechanism ships with weekly fulls, daily differentials, WAL archiving, verified expiry and scratch-cluster restore drills; a separate weekly offsite layer streams encrypted `pg_dump` ciphertext to a restricted access host, keeps four verified copies, and alerts on failed or stale transfers. Production installation and live restore proofs are recorded separately from the code delivery.
 - **A rollback is a switch.** Production runs two colours behind the edge. A release moves the edge to the
   colour that has just been verified and keeps watching; a rollback points the edge at the colour that is
   still running the previous digest. The same scripts run on a laptop, on staging and on the deployment
@@ -197,6 +197,8 @@ the [Developer Handbook](docs/developer-handbook.md).
 | [Operations Runbook](docs/ops-runbook.md) | what to do when an alert fires: first checks, per-alert triage, silencing, proving the paging path and rotating the bot credential |
 | [Encrypted PostgreSQL Backups](docs/pgbackrest.md) | pgBackRest repository layout, encryption, retention, schedules, verification and scratch-cluster restore drills |
 | [Continuous Integration](docs/ci.md) | what runs on every pull request, which gate turns red for what, how the CI identity is supplied and how to reproduce each gate locally |
+| [Key Rotation](docs/key-rotation.md) | overlap windows and verified rotation steps for JWT, TOTP and GitHub OAuth secrets |
+| [Email Delivery](docs/email-delivery.md) | Resend SMTP setup, permanent and temporary failure taxonomy, receipt logging and the 20-message self-test |
 
 ## Related projects
 
