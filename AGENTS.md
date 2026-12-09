@@ -31,12 +31,14 @@
 - **唯一人工边界**：需要用户本人输入口令、生物验证、控制台点击或提供凭据时停下并给出最小步骤；收到结果后继续流水线。重大决策（发布/回滚、网络暴露、数据迁移/删除、安全边界、不可逆副作用）仍按 R3 取证并由独立 reviewer 评审，不因为取消逐次授权而跳过。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
 - **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须同批并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
+- **草稿 PR 触发**：非 AI 代码/配置/测试任务在首个可运行纵切片通过本地门和隐私门后开目标 `develop` 的 draft PR，不等版本号与 AI 记忆；首个可审的 design/接口/脚本契约写进 PR 描述。后续按代码→版本→AI 同批推送，finding 汇总后只跑一次门、只 push 一次；转 ready 前补齐基线同步、顺序与隐私复扫。只读调查、纯 AI 文档、单行修复豁免。develop PR 仍不写成 CI 全绿。
 - 代码变更同步 `gradle/libs.versions.toml` 的 `appVersion`：修复 PATCH+1、功能 MINOR+1、破坏性 MAJOR+1、开发中 `-SNAPSHOT`；全局查硬编码，代码用 `@Value("${info.app.version}")`。
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
 - 代码/配置/测试类实施第一步先起分支；例外只有只读调查与纯状态检查。未提交改动停在 develop 上会被 pull/switch/stash 搅乱，事后迁移分支也带不走构建上下文。
 - 主 agent 默认留在 `develop` 做集成、调度与 AI 记录；非 AI 代码/配置/测试的验收与合并放到 worktree 子 agent 分支，共享依赖缓存、隔离构建输出。
 - worktree 是有生命周期的任务资源，不是常驻环境：目录固定为 `.worktrees/<kebab-purpose>/`，按任务或产物命名，不按 agent 名命名；多个 agent 做同一任务且写集不重叠时可共享该目录，必须由主 agent 在派发时声明共享职责和写边界。需要隔离写冲突时再派生 `.worktrees/<kebab-purpose>-<role>/`，role 用 `impl` / `review` / `release` 等语义角色，不用随机 agent id。只在实际并行任务开始时创建，任务完成、失败或取消后立即 `git worktree remove` 并删除对应临时分支。不得为预览、待用或“以后可能用”预先创建；结束前用 `git worktree list` 复查，只允许存在当前仍在运行的任务目录。
 - **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
+- **实现纵切片并行触发**：计划有 ≥2 个写集不重叠且一个在关键路径的实现切片时，任务开始先冻结 argv/stdout/exit/路径/权限契约到 `.omp/plans/<topic>/interfaces.md`，再创建 `.worktrees/<kebab-purpose>-<role>/` 由独立 agent 拥有完整切片（实现+自身测试+`agent://` 回传）；主 agent 只集成与 PR 交互。少于三文件且无远程宿主依赖可在计划行写明豁免；只读/docs/review 不算关键路径并行。
 
 - **master 同步节奏**：普通代码任务只走 develop PR/审查/合并，不逐个 PR master；master 在完整阶段（P0/P1/…）收口、安全或生产热修、或 develop 积压约 10 个非 AI 提交/一周时批量 cherry-pick 非 AI 提交。批量同步仍需独立 PR、CI 全绿与全部 run 验证；AI 内容永不进 master。避免每个小阶段都等 CI 导致开发阻塞。
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop、git reset 到初始状态。
@@ -51,7 +53,8 @@
 - **计划账本（R10 核心）**：多步骤任务先建 todo；每项只含当前步可完成的内容，依赖后续活动的部分拆到后续任务。计划按行自上而下执行，验收只能依赖上方已完成行；需要域名、证书、生产数据、外部账号等下游产物时，把验收放到真正具备条件的阶段行。完成项必须写交付物、验证证据、边界/未执行项与重访触发，状态列禁止「已达成但未达成」混合叙述；禁止二级「遗留/待办总表」，过程记录就地写在行里。验收标准必须匹配实际工作流触发面：develop PR 不触发 CI 时不得写「PR CI 全绿」，改以手动 dispatch 或后续 master PR 为证据。
 - **后台子 agent 的真实边界（已实测）**：当前 harness 下只要还有 background job，主 turn 就保持运行态，终端显示 `Waiting for background jobs`；`task` pinned 与 eval `agent()` 未等待句柄都不能同时做到“后台运行 + 主进程非运行态”。但**中途主动提醒可行**：`bash` 的 `notify` 是助手侧 follow-up，`out://` 是会话内阶段总结，二者不等于用户侧通知。用户侧通知用 `cmux notify`（`cmux notify --help`：title/subtitle/body、`--desktop` 默认 true、Notifications panel/sidebar badge/pane ring）；已实测退出 0、返回通知 id，且用户确认收到。osascript 桌面通知也已实测收到，但它是通用 macOS 通知，不是 cmux 内通知。通知是执行动作，不释放 Turn 生命周期。要真正结束就不要留后台任务；禁止宣称已结束而实际仍在等待。
 - **子 agent 交互边界**：AI 不应靠自行发现通信能力。eval `agent()` 句柄提供 `.send()`；`agent://<id>` 可给活着的子 agent 发消息，`agent://<id>?progress` 是进度提示并让其继续等待，`agent://all` 仅广播。已观察到 `P38ReleaseOwner` 写入 `agent://Main` 请求决策、主 agent 写回后继续工作，所以遇到缺信息、需要复核或任务边界变化时，先双向交互，不要用“等完成结果不合格后再派一个新 agent”替代协作。派发时写明通信对象、等待条件和回传路径；能被后台并行处理的，不按顺序空等。
-- **主 agent 等待边界**：后台 job/agent 未结束时不得默认进入 `wait`；只有在当前没有其他可推进工作且必须等结果才能继续时才等待。其余情况先做可并行的文档、清理、本地检查或另一路取证，让结果通过 follow-up 回投；禁止因「还有 N 个后台任务」连续 `wait` 或把主流程停在 `Waiting for background jobs`。每轮交付至少给一条阶段小总结；需要用户操作时用 ask/通知机制，不需要用户操作时把可推进工作做完再结束该段。todo 必须随实际进度同步，结束前清空，不得跨轮残留已完成项。
+- **派发形态触发**：`task` 批次只用于输入冻结、无需往返、结果一次返回的同质只读工作；`eval agent()/workpool` 持久句柄只在同 owner/reviewer 跨 ≥2 轮或下一步依赖另一 agent 答复时使用。派发写明 artifact、写集与 `agent://` 回传对象；批次数量不等于并行度。
+- **主 agent 等待边界**：调用 `wait` 前必须在计划行写 barrier：阻塞 handle/PR、已检查且无法推进的工作、下一步、最长等待。仍有可推进的文档/契约/检查/取证时不得等待；连续等待先回读状态并更新 barrier，超时用 `agent://`/`notify` 追问或转做其他工作。PR 等待只走 §5 事件订阅；禁止因「还有 N 个后台任务」连续 `wait`。每轮给阶段小总结，todo 同步并结束前清空。
 - **子 agent 间直接交互边界**：派发时必须写明同一任务内可通信的 agent id/角色、写集边界与回传对象；子 agent 之间用 `write agent://<id>`（或 `?progress`）直接询问、交换证据、移交子任务，不得退化成「主 agent 读取结果 → 再派新 agent」的线性循环。收到别的 agent 的请求时，按自己的角色能做的直接做；只有需要用户操作或跨写集变更时才走主 agent。主 agent 不居中转发可并行的 agent 间通信。
 - **问题发现即闭环（R3/R7/R28/R30）**：任何发现的问题（open PR/issue、CI 红、配置漂移、评审缺陷、工具残留等）必须在当前任务或明确归属的后续任务内闭环；不得用「非本次引入」当不修理由，也不得只记录后等用户判断。能自主修复、派发 worktree/agent、验证或关闭的就直接做；只有需要用户本人操作时停下给步骤。重要决策（发布/回滚、安全边界、兼容破坏、CI/CD 身份、网络暴露、不可逆副作用）必须由至少两个独立 agent 并行评审并直接相互讨论，汇总结论后由主 agent 决策，禁止单人凭「哪个简单选哪个」拍板。修复发现的问题时不得以省事为由缩小范围或推迟处理。open PR/issue 不是终态；除明确记录长期保留的决定外，不得在有未闭环项时停止或宣称完成。
 - **PR 是 agent 交互面**：实现 agent 可在独立 worktree/分支完成修复并开 PR，然后通过 `agent://` 告知主 agent 与其他 reviewer 正在审查；审查意见、补充证据和返工请求走同一 PR 与 agent 通道，不让主 agent 线性搬运。PR 未合并前，相关 agent 可直接围绕该 PR 交互；合并、CI、清理状态由负责交付的 agent 回传。
@@ -72,8 +75,10 @@
 - 测试：方法 `shouldX_whenY`、多断言链式；覆盖空集合/空关联；新增逻辑立即补测；限流/429 用例禁用 HTTP 自动重试；异步审计写入用 Awaitility 轮询，断言无写入用 `await().during(...)`。
 - CI 门只挡它能挡的东西：扫描器钉版本，被扫与被证明镜像一次构建，密钥扫描按指纹允许，报告先落盘再判退出码；运维工具走 `scripts/install.sh`。
 - 本地成功前不提交、推送、开 PR。preflight 按改动范围跑门；版本-only 跳过冷解析/镜像构建；独立门并行。Testcontainers 首轮 Ryuk 失败与 clean build 零结果失败先重跑一次。
+- **公开提交隐私门**：任何进入远端/PR/公开 `docs/` 的 diff，在第一次 push/开 PR 前跑 `scripts/check-deployment-facts.sh`（并随 preflight 常驻）；宿主 IP、家目录、真实 token/chat id 必须 0 命中，提交信息、PR 描述与 AI 记忆同样适用。push 后才发现按 §1 前向脱敏，历史重写由两名独立 reviewer 评审；已公开事实不得继续复制。
 - 验证命令必须能查到目标对象；实际行为与假设不符先打印真实状态；一次失败只证明一件事。失败断言必须断言预期退出码，127 单独失败；`set -e` 下 `output=$(cmd) || output=''`。
 - **重复失败升级**：重大决策先按 §3 独立 reviewer 评审再动手，三次失败后升级不适用；仅可逆低风险改动按以下流程：同一根因两次修补无效即停止试错，按 `systematic-debugging` 回读完整错误、复现、检查最近变更并记录跨层输入输出；第三次仍失败停止改码，按架构/环境问题复议并交独立 reviewer。评审 finding 要给文件/行 + 规则或规格，或命令/测试输出；无证据偏好降为建议，不直接改码。
+- **宿主与测试契约前置**：涉及 ssh/Docker/部署机/权限路径的任务，实施前由只读 handle 采集版本、绝对路径、用户/组、权限、服务状态与失败样例到 `.omp/research/<topic>/host-facts.md`，重复长命令固化为带参数 runner；远程新事实先更新台账与测试契约再改码。同一测试脚本因 argv/stdout/exit/stub 变更第 3 次编辑，或同一根因第 5 次重跑，立即停止，冻结共享契约并只做定点复现，再决定是否回全量门。
 - **失败与等待收口**：批量失败先读单个测试 XML/日志并按根因聚类，定点复现后才重跑全量门；同一根因只付一次全量成本。PR 等待用 `.github/scripts/wait-for-pr.sh` 事件订阅，醒来先读 PR/merge 状态，已合并立即停止；master 合并后用 `wait-for-head.sh <branch>` 验证该 merge commit 全部 run。案例与命令见 `.omp/notes/agent-boundaries/evidence.md` 的「效率流程」。
 - 需要用户本人操作（sudo mode、通行密钥、凭据、控制台点击）时，按当下情形从阻塞直到提交的 omp ask 表单与 `cmux notify --desktop` 桌面通知中选合适的：要收回回答用表单，只需提醒用通知，必要时两者都用；不要只留纯文本就静默等待。理由：两条通道都可用，按场景选用既能保证阻塞有回应，也避免无谓的双重打扰。
 
