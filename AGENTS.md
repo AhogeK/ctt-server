@@ -23,6 +23,7 @@
 - 当前行为回代码/配置，契约意图回迁移/决策，历史原因回提交/复盘；禁止把代码实现直接当业务规则，或用旧文档覆盖已变代码。
 - AGENTS 规则更新：记录问题 → 修改规则 → 写 `activeContext.md` → 按统一流水线评审、提交、收口；删除标 `[已废弃]` 并保留序号。
 - `docs/` 只放面向使用者的英文文档；ADR 放 `docs/decisions/`，只写外部读者能独立理解的内容，追溯方向为计划 → ADR。人机共读计划放 `.plans/`（中文，仅 develop）；其余 AI 工作产物一律放 `.omp/<category>/<topic>/`，类别用 `plans` / `design` / `reports` / `research` / `notes` / `acceptance` / `requirements`，主题目录用 kebab-case，禁止在类别根目录平铺或按日期建目录；`.omp/` 顶层只放 `README.md`。禁止临时文件，任务结束删除误创建文件。
+- `docs/`、`memory-bank/`（含归档）、`.plans/` 与提交信息都不写宿主 IP、用户家目录、真实 token/chat id 与其他部署定位事实；它们只能放部署侧未入库配置或 `.omp/`。事实已公开也不能靠继续复制扩大暴露面；历史重写属高影响决策，须先取证并由两名独立 reviewer 评审，不得单人因「清理」直接改写已发布分支/tag。
 
 ## 2. Git 交付流水线、提交与分支（R6/R6.5/R15/R17/R18）
 
