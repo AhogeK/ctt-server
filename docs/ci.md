@@ -498,7 +498,14 @@ PostgreSQL and Redis containers, and parallel forks would multiply them.
 | secrets | the fingerprint is new: remove the value and rotate it — the allowlist is not the fix |
 | filesystem scan | the target path is in `build/trivy-fs.json`; upgrade the dependency or drop the manifest |
 | provenance | the build ran without `--provenance=mode=max`, or the attestation names a digest missing from the layout |
-| image scan | `build/trivy-image.json` names the package and the fixed version; bump the base image or the dependency |
+| image scan | `build/trivy-image.json` names the package and the fixed version. For an OS package shipped by the base image, refresh the installed runtime packages in the Dockerfile instead of suppressing the finding; for an application dependency, bump that dependency |
+
+`apt-get update` only refreshes package metadata, so it cannot clear a
+vulnerability already installed in the base image. When the image scan names a
+package such as `libc6`, run a noninteractive `apt-get upgrade` in the runtime
+layer after `apt-get update`, then install the runtime dependencies and remove
+the apt lists as before. A Trivy suppression would hide the CVE while leaving
+the vulnerable binary in the shipped image.
 
 A red check that the commit cannot explain is usually the runner, not the tree.
 Two failures have actually happened: `Received status code 429 from server: Too

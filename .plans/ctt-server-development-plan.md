@@ -27,7 +27,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 ✅，P3.11 为 180 天稳态定时复测；P4–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-08 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；稳态规模拆到时间触发任务 P3.11 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 ✅，P3.11 为 180 天稳态定时复测；P4.1–P4.6 已交付，P5–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-09 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；运行时基础镜像 OS 包安全刷新见 P4.6 |
 
 ## 🗺️ 计划总览
 
@@ -83,7 +83,7 @@ left side
 *** 蓝绿切换与回滚 ✅（P3.4：上游文件 + reload + 观察窗 + 一键回滚）
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
 *** 发布链余项 🚧（P3.10 依赖自动升级 ✅；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
-*** 备份、恢复演练与密钥轮换 ⬜（P4.1–P4.5）
+*** 备份、恢复演练与密钥轮换 ✅（P4.1–P4.6，含基础镜像 OS 包安全刷新）
 *** 压测与故障演练 ⬜（P5.1–P5.3）
 *** Runbook 与对外接入 ⬜（P6–P7）
 ** 候选功能（待单独评估）⬜
@@ -2439,7 +2439,7 @@ sequenceDiagram
 | P3.10 ✅ | **依赖自动升级接入**：Renovate App 已安装且仅授权 `AhogeK/ctt-server`（Mend 看板 https://developer.mend.io/github/AhogeK/ctt-server：Renovate Enabled / Community (Free) / v45.20.1 / 默认分支 master；权限为 Dependabot/admin/metadata/packages 只读 + checks/code/statuses/issues/pull requests/workflows 读写）；配置从 master 读取，废弃键 `baseBranches` 改为 `baseBranchPatterns`（值仍 `["develop"]`，五组 packageRules 与并发 3 不变；springdoc 3.2.x 与三项 GitHub Actions major 分别按住，master 生效后下一轮 Renovate 才清除看板/immortal 分支），`:dependencyDashboard` 改为 `:disableDependencyDashboard`（`config:recommended` 默认启用看板，必须显式禁用；Renovate 不再维护依赖看板 issue） | #75 已完成「第一张 PR」证据使命（`app/renovate`，`develop` ← `renovate/sigstore-cosign-2.x`，head `d188bf2e38d2d20e3405128d47d662c837ac27ba`，手动 `workflow_dispatch` run `48020380101` 五个 job 全绿），随后带关闭理由故意关闭；cosign v2.6.6 patch 仍 eligible，但必须与 `publish.yml`、`scripts/install.sh`、文档与 `deploy/verify-image.sh` 的锚点一起协调升级。#76/#82 因 springdoc 3.2.1 → Jackson 3 的 `compileJava` 失败关闭；`.github/renovate.json` 新增 springdoc 规则（`matchManagers:["gradle"]` + `matchPackageNames:["/^org\\.springdoc:/"]` + `allowedVersions:"<3.2.0"`，不加 `matchUpdateTypes`），不影响其他 Gradle/Spring 更新。#81 已关闭：GitHub Actions 大版本升级把 runner `ubuntu-24.04` → `26.04`、cosign-installer v3 / cosign v2.6.0 → v4.1.4 / v3.1.6；新增 hold 规则（`matchManagers:["github-actions"]`、`matchPackageNames:["sigstore/cosign","sigstore/cosign-installer","ubuntu"]`、`matchUpdateTypes:["major"]`、`enabled:false`）放在 actions-major 分组之后，只阻止三项 major，patch/minor 安全回补仍可用。规则只在进入 `origin/master` 后生效，dashboard/immortal 分支下一轮 Renovate 才清除；重访触发是 cosign v3 flags、installer v4 与 ubuntu 26.04 runner/ruleset 组合验证完成。#77 不按设计保持 OPEN：禁用配置先经 develop PR 审查合并，再同步到 master 并验证 CI 全绿，之后才以 not planned 关闭；master 未生效前保持 OPEN，不点击 dashboard checkboxes。成本结论：Renovate Community (Free) $0，仅装 Renovate Only，无付费 Mend 功能；公开仓库标准 GitHub-hosted runner 分钟免费，dashboard issue/PR 无隐藏费用。一手依据：https://github.com/marketplace/renovate ；https://docs.renovatebot.com/mend-hosted/overview/ ；https://docs.github.com/en/billing/concepts/product-billing/github-actions ；https://docs.renovatebot.com/key-concepts/dashboard/ | 低 |
 | P3.11 ⬜ | **180 天审计稳态与非零删除复测**（时间触发，P3.9 的后续判定）：首次生产启动 2026-12-07 后满 180 天（2027-06-05 之后）且至少一条审计行已过期时，用 P3.9 同一查询集复测生产 `audit_logs` 行数/表与索引体积/保留扫描与删除计划，核对一次非零删除的 cutoff、删除前后行数、耗时与窗口内行保留；若顺序扫描成为瓶颈再评估索引或分批策略（结构变更须新迁移） | 生产稳态规模与真实删除均有实测记录；非零删除后窗口内行仍在；必要时有索引/分批决策，否则明确无瓶颈。未到触发日期不做，不把 P3.9 近空基线当成稳态。2026-12-08 复核：当前日期与「至少一条过期行」两个触发条件均不满足，未执行复测；生产基线仍只有 1 行、`old_rows_180d=0`，证据见 `.omp/acceptance/p3-9-production-audit-retention/verification.md` | 低 |
 
-##### P4 备份与恢复（P4.1–P4.5）
+##### P4 备份与恢复（P4.1–P4.6）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
@@ -2448,8 +2448,9 @@ sequenceDiagram
 | P4.3 ✅ | **恢复演练脚本 + 真实演练**：临时库恢复 + `audit_logs`/`coding_sessions` 行数比对（差值必须 0）+ 记录模板 | 机制提交 `10b3908`，修复提交 `7487a2f`、`9e677bc`、`6935bb9`；逻辑与安全双审 PASS。真实部署机演练 green：安装当前脚本与模板后，目标 LSN `0/10000138` 从保留 WAL 内恢复到 scratch 集群，`audit_logs` live/restored 1/1、`coding_sessions` 0/0，两表 delta 均为 0，`flyway=20261105120000`、`tables=19`；记录路径 `.omp/acceptance/p4-3-real-drill/restore-drill-green-20261209T120737Z.md`，证据 `.omp/acceptance/p4-3-real-drill/p4-3-real-drill-evidence.md`。scratch PGDATA、进程、socket 与临时目录已清理，生产 PostgreSQL active 且 5432 可连接；唯一人工动作是一次 sudo 口令认证。 | 高 |
 | P4.4 ✅ | **密钥轮换**：JWT/OAuth/TOTP 的轮换步骤与重叠窗口；旧密钥保留一个有效期 | 实现提交 `98947cd`，修复提交 `fd7679a`、`c291ac8`；代码与安全/Standards 复审 PASS。JWT/TOTP 在 staging 用等规格新密钥完成真实轮换彩排：overlap 期旧 token 受保护端点 200，真实等待一个 15 分钟有效期并移除 overlap 后旧 token 401、新登录 200；彩排前 TOTP 密文仍完成 2FA，新注册产出 `v1:` 密文，refresh session 未撤销。生产 0 用户/0 TOTP 密文，双审否决临时生产账号与提前 master 同步；生产仍为 0.121.3、master 0.122.2，重叠能力仅在 develop，故未执行生产密钥轮换，无用户被登出。OAuth 经三路 reviewer 收敛为 Option C：base/staging 未挂 `GITHUB_CLIENT_SECRET`，不 mutate 任一 OAuth App，provider secret 轮换留作后续受控步骤。证据 `.omp/acceptance/p4-4-key-rotation/evidence.md`；加密载荷逐字节还原、staging 栈与临时文件清理、`git status` 干净。残差（非本行验收）：生产轮换待 master 同步 v0.124+ 与签名镜像；`ctt.ahogek.com` DNS/cert 与公网 callback 归 P7.1，生产 GitHub 登录归 P7.2；OAuth client secret 仅用于 code exchange，不影响既有会话。 | 中 |
 | P4.5 ✅ | **正式邮件切 Resend**：域名验证、SMTP 凭据、发件人；**SMTP 5xx = 永久失败（不重试）、4xx = 临时（退避）**，回执码写日志；20 封实测 | 代码提交 `999915d5` 及修复区间 `25bdc4ae..ac726269`，安全与逻辑复审 PASS。真实证据在 `.omp/acceptance/p4-5-real-mail/verification.md`：Resend 域 Verified，Forge SPF CNAME 委派、DKIM、DMARC 在 1.1.1.1/8.8.8.8 均 PASS；20/20 curl 退出 0，Resend API 20/20 delivered，收件箱 20/20，原始头 SPF/DKIM/DMARC PASS。生产 0.121.3 应用成功投递一行 SENT/retry_count=0，无 stuck 行，`next_retry_at` 保留是代码真实行为并已修文档。当前 v0.124.0 在隔离一次性库用真实 Resend SMTP 完成坏地址案例：CANCELLED、retry_count=1、`next_retry_at` NULL、单一 550/permanent 结构化事件、0 retry、0 stuck。误写的两对生产测试数据已按双审与主进程明确授权清理：证据见 `.omp/acceptance/p4-5-real-mail/cleanup-proof.md`；首次 guarded attempt 因 `audit_logs.user_id ON DELETE SET NULL` 断言不符而回滚，纠正后单事务删 2 outbox + 2 user；回读 users=0、mail_outbox=0、所有子表 0、9 条审计残差均为 `user_id=NULL`、8081/8082 readiness 200、20 秒后无重投；备份层未改且不宣称完全擦除。 | 中 |
+| P4.6 ✅ | **运行时基础镜像 OS 包安全刷新**：根因是 CI run 48321534292 / job 148346260703 的 Trivy HIGH CVE-2026-136270 命中运行时基础镜像的 `libc6`/`libc-bin`/`locales`；运行时层在 `apt-get update` 后非交互升级 OS 包，保留 curl 安装与 apt 列表清理，不改 builder、不换基础镜像、不设 suppression | CI 报告旧版本 `2.39-0ubuntu8.12`、修复版本 `2.39-0ubuntu8.13`。本工作树构建 OCI 镜像后，`dpkg-query` 读到三包均为 `2.39-0ubuntu8.13`、`curl` 为 `8.5.0-2ubuntu10.16`；pinned Trivy image scan 的命令与结果见 `.omp/acceptance/2026-12-09/p4-6-image-cve/`。`scripts/preflight.sh --base origin/develop` PREFLIGHT green、隐私门 0 命中，`git diff --check` clean；develop PR 不自动触发 CI，手动 dispatch 见交付回报。 | 低 |
 
-> P4 阶段同步触发：P4.1–P4.5 全部收口为 ✅ 后按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行真实执行依赖只存在于 develop 的生产前置能力、不提前无法安全执行时成立，须两路独立 reviewer 取证确认，且不提前标 ✅、不降低验收、不替代阶段收口后的常规同步。当前 P4.1–P4.5 全部 ✅，按常规节奏发一轮 master 非 AI 同步 PR（生产轮换与公网入口属 P7 残差）。
+> P4 阶段同步触发：P4.1–P4.6 全部收口为 ✅ 后按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行真实执行依赖只存在于 develop 的生产前置能力、不提前无法安全执行时成立，须两路独立 reviewer 取证确认，且不提前标 ✅、不降低验收、不替代阶段收口后的常规同步。当前 P4.1–P4.6 全部 ✅，master 同步在 P4.6 之后按常规节奏进行（生产轮换与公网入口属 P7 残差）。
 
 ##### P5 压测与演练（P5.1–P5.3）
 
