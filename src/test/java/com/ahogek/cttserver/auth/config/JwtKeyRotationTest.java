@@ -29,7 +29,9 @@ class JwtKeyRotationTest {
 
     private static final String ISSUER = "ctt-identity-provider";
     private static final String CURRENT_KEY = "current-signing-key-with-at-least-32-bytes";
-    private static final String PREVIOUS_KEY = "previous-signing-key-with-at-least-32-bytes";
+    private static final String PREVIOUS_KEY =
+            "previous-signing-key-with-at-least-32-bytes"; // gitleaks:allow synthetic rotation
+    // fixture
     private static final String SUBJECT = UUID.randomUUID().toString();
 
     @Test
