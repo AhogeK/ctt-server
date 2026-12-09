@@ -352,7 +352,16 @@ class MailOutboxProcessorTest {
             when(outboxRepository.findById(outbox.getId())).thenReturn(Optional.of(outbox));
             doThrow(permanentFailure(550)).when(mailDispatcher).dispatch(any());
 
-            processor.processSingleMessage(outbox);
+            Logger logger = (Logger) LoggerFactory.getLogger(MailOutboxProcessor.class);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                processor.processSingleMessage(outbox);
+            } finally {
+                logger.detachAppender(appender);
+                appender.stop();
+            }
 
             verify(mailDispatcher).dispatch(any());
             verify(retryStrategy, never()).calculateNextRetryTime(anyInt());
@@ -369,6 +378,21 @@ class MailOutboxProcessorTest {
                             eq(outbox.getId().toString()),
                             eq(SecuritySeverity.WARNING),
                             any(AuditDetails.class));
+            assertThat(appender.list)
+                    .anySatisfy(
+                            event -> {
+                                Map<String, String> fields =
+                                        event.getKeyValuePairs().stream()
+                                                .collect(
+                                                        Collectors.toMap(
+                                                                pair -> pair.key,
+                                                                pair ->
+                                                                        String.valueOf(
+                                                                                pair.value)));
+                                assertThat(fields)
+                                        .containsEntry("smtp_status_code", "550")
+                                        .containsEntry("failure_class", "permanent");
+                            });
         }
 
         @Test

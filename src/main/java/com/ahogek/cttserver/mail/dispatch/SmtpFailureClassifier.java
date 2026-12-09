@@ -1,6 +1,7 @@
 package com.ahogek.cttserver.mail.dispatch;
 
 import jakarta.mail.MessagingException;
+import jakarta.mail.SendFailedException;
 
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailSendException;
@@ -42,6 +43,9 @@ public final class SmtpFailureClassifier {
         }
         if (contains(failure, MailAuthenticationException.class)) {
             return new MailDeliveryFailure("AUTH", true);
+        }
+        if (failure instanceof SendFailedException) {
+            return new MailDeliveryFailure(MailDeliveryFailure.UNKNOWN_CODE, false);
         }
         if (failure instanceof MessagingException
                 || failure instanceof UnsupportedEncodingException) {

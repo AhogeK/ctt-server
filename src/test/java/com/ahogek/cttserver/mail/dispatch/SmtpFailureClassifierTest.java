@@ -7,6 +7,8 @@ import jakarta.mail.internet.InternetAddress;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailSendException;
 
@@ -133,6 +135,39 @@ class SmtpFailureClassifierTest {
 
         assertThat(SmtpFailureClassifier.classify(new UnsupportedEncodingException("UTF-16")))
                 .isEqualTo(new MailDeliveryFailure("LOCAL", true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 499})
+    @DisplayName("should classify lower 4xx boundary replies as temporary")
+    void shouldClassifyLower4xxBoundaryAsTemporary(int code) {
+        MailDeliveryFailure failure =
+                SmtpFailureClassifier.classify(providerFailure(code, code + " reply"));
+
+        assertThat(failure.statusCode()).isEqualTo(Integer.toString(code));
+        assertThat(failure.permanent()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {500, 599})
+    @DisplayName("should classify upper 5xx boundary replies as permanent")
+    void shouldClassifyUpper5xxBoundaryAsPermanent(int code) {
+        MailDeliveryFailure failure =
+                SmtpFailureClassifier.classify(providerFailure(code, code + " reply"));
+
+        assertThat(failure.statusCode()).isEqualTo(Integer.toString(code));
+        assertThat(failure.permanent()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {600})
+    @DisplayName("should ignore out-of-range provider codes")
+    void shouldIgnoreOutOfRangeProviderCode(int code) {
+        MailDeliveryFailure failure =
+                SmtpFailureClassifier.classify(providerFailure(code, code + " reply"));
+
+        assertThat(failure.statusCode()).isEqualTo(MailDeliveryFailure.UNKNOWN_CODE);
+        assertThat(failure.permanent()).isFalse();
     }
 
     private static ProviderSmtpException providerFailure(int code, String message) {

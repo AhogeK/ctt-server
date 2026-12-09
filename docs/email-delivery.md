@@ -75,18 +75,46 @@ EOF
 done
 ```
 
-Record the following evidence:
+For the direct SMTP block, record only provider and mailbox evidence:
 
 - All 20 `curl` invocations exit `0`; the Resend emails table lists 20 accepted messages with the
   matching subjects.
 - All 20 messages reach the recipient mailbox. Inspect one message's original headers and record
   `SPF=PASS`, `DKIM=PASS`, and `DMARC=PASS` with aligned identifiers.
-- The outbox has no stuck `SENDING` rows and no `FAILED` rows for these messages.
-- Send one additional message to a deliberately invalid recipient (without a retry loop) and
-  confirm a single SMTP rejection, no accepted email in the Resend table, and no retry scheduled.
-  The deterministic Java tests cover the equivalent outbox transition and log fields.
-- If a `4xx` occurs, let the bounded backoff run and confirm the retry carries the same
-  idempotency key. If a `5xx` occurs, confirm the row becomes `CANCELLED` without another attempt.
+- This direct SMTP test never creates `mail_outbox` rows because `curl` bypasses the application.
+  Any outbox claim based only on this block is vacuous; use the app-enqueued cases below.
+
+App-enqueued successful case:
+
+1. Record the UTC start time, then trigger one real application email (registration verification or
+   password reset) to `$MAIL_TEST_RECIPIENT`. Record the exact subject from the received message.
+2. With a read-only database client, select the row by recipient, subject, and start time:
+
+```sql
+SELECT id, subject, status, retry_count, next_retry_at, last_error
+FROM mail_outbox
+WHERE recipient = '<recipient>' AND subject = '<recorded subject>'
+  AND created_at >= '<UTC start time>'
+ORDER BY created_at DESC
+LIMIT 5;
+```
+
+3. Expect one row with `status = SENT`, `next_retry_at IS NULL`, and no row for that subject/time
+   window left in `SENDING` or `FAILED`.
+
+App-enqueued invalid-recipient case:
+
+1. Use a direct SMTP probe to identify a recipient that Resend rejects with a 5xx; do not assume a
+   made-up address will be rejected. Use that exact address in a staging app enqueue through the
+   normal `MailOutboxService` path, not by inserting a row directly.
+2. Record the resulting outbox id. After one poll interval, expect `status = CANCELLED`,
+   `retry_count = 1`, `next_retry_at IS NULL`, and `last_error` starting with the 5xx code.
+3. Count structured failure events for that `outbox_id` with `smtp_status_code` in the 5xx range;
+   expect exactly one dispatch attempt and no retry event.
+
+If an app-enqueued message hits a `4xx`, let the bounded backoff run and confirm the retry carries
+the same idempotency key. If it hits a `5xx`, confirm the row becomes `CANCELLED` without another
+attempt.
 
 SMTP server logs are not available from Resend, so the application's structured logs and the
 Resend emails table are the evidence sources.
