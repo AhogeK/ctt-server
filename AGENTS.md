@@ -40,7 +40,7 @@
 - **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
 - **实现纵切片并行触发**：计划有 ≥2 个写集不重叠且一个在关键路径的实现切片时，任务开始先冻结 argv/stdout/exit/路径/权限契约到 `.omp/plans/<topic>/interfaces.md`，再创建 `.worktrees/<kebab-purpose>-<role>/` 由独立 agent 拥有完整切片（实现+自身测试+`agent://` 回传）；主 agent 只集成与 PR 交互。少于三文件且无远程宿主依赖可在计划行写明豁免；只读/docs/review 不算关键路径并行。
 
-- **P4 阶段同步触发**：P4.1–P4.5 阶段表全部收口为 ✅ 后，按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行的真实执行依赖只存在于 develop 的生产前置能力、且不提前会使该行无法安全执行时成立：先由两路独立 reviewer 取证确认，再发一轮仅限非 AI 路径的前置同步 PR；例外不把该行提前标 ✅、不降低验收、不替代阶段收口后的常规同步（无差异则不重复发 PR）。P4.4 已由双审确认生产 0 用户/0 TOTP 密文时用 staging 彩排，不触发例外。
+- **P4 阶段同步触发**：P4.1–P4.6 阶段表全部收口为 ✅ 后，按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行的真实执行依赖只存在于 develop 的生产前置能力、且不提前会使该行无法安全执行时成立：先由两路独立 reviewer 取证确认，再发一轮仅限非 AI 路径的前置同步 PR；例外不把该行提前标 ✅、不降低验收、不替代阶段收口后的常规同步（无差异则不重复发 PR）。P4.4 已由双审确认生产 0 用户/0 TOTP 密文时用 staging 彩排，不触发例外。
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
 ## 3. 决策、边界与协作（R3/R7/R8/R28/R30/R32）
