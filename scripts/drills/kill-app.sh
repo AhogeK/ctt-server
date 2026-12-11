@@ -272,19 +272,29 @@ while :; do
 done
 
 recovery_rc=0
-if [ "$restart_observed" != 1 ]; then
+if [ "$restart_observed" = 1 ]; then
+  # The policy acted. A container still restarting is settling, not stopped:
+  # wait for the state instead of masking it with a manual start.
+  if ! wait_container_state "$DRILL_APP" '{{.State.Status}}' running "$DRILL_RECOVERY_TIMEOUT" \
+    "restarted container running"; then
+    drill_record "RED: the container did not settle into running after the restart policy acted; not starting it manually"
+    recovery_rc=$DRILL_EXIT_RECOVERY
+    kill_red_reason=${kill_red_reason:-"the container did not settle into running after the restart policy acted"}
+  fi
+  DRILL_INJECTED=0
+else
   [ "$observation_rc" -ne 0 ] || observation_rc=$DRILL_EXIT_RED
   kill_red_reason=${kill_red_reason:-"the restart policy did not restart the container"}
-fi
-if ! container_running "$DRILL_APP"; then
-  drill_record "recovery: the container is not running; starting it explicitly"
-  if run_logged "recover-start-app" 60 docker start "$DRILL_APP"; then
-    DRILL_INJECTED=0
+  if ! container_running "$DRILL_APP"; then
+    drill_record "recovery: the restart policy did not restart the container; starting it explicitly"
+    if run_logged "recover-start-app" 60 docker start "$DRILL_APP"; then
+      DRILL_INJECTED=0
+    else
+      recovery_rc=$DRILL_EXIT_RECOVERY
+    fi
   else
-    recovery_rc=$DRILL_EXIT_RECOVERY
+    DRILL_INJECTED=0
   fi
-else
-  DRILL_INJECTED=0
 fi
 
 if [ "$recovery_rc" = 0 ]; then
@@ -310,7 +320,7 @@ case "$kill_state" in
 esac
 
 if [ "$recovery_rc" -ne 0 ]; then
-  drill_finish "$DRILL_EXIT_RECOVERY" RED "the application did not come back; start $DRILL_APP manually"
+  drill_finish "$DRILL_EXIT_RECOVERY" RED "${kill_red_reason:-the application did not come back}; operator action is required"
 elif [ "$observation_rc" -ne 0 ]; then
   drill_finish "$observation_rc" RED "${kill_red_reason:-SIGKILL recovery did not meet the contract}; see logs"
 else
