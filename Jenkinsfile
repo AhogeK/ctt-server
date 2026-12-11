@@ -150,7 +150,7 @@ for path in deploy/prod/prod.env deploy/edge/Caddyfile \
 done
 for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
             OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
-            GITHUB_CLIENT_SECRET RESEND_API_KEY; do
+            GITHUB_CLIENT_SECRET HCAPTCHA_SECRET_KEY RESEND_API_KEY; do
     [ -s "deploy/secrets/run/$name" ] || {
         echo "the helper cannot see the rendered secret $name" >&2
         exit 1
@@ -202,7 +202,7 @@ HOST_HELPER_SCRIPT
                             # after a switch is too late.
                             for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
                                         OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
-                                        GITHUB_CLIENT_SECRET RESEND_API_KEY; do
+                                        GITHUB_CLIENT_SECRET HCAPTCHA_SECRET_KEY RESEND_API_KEY; do
                                 if [ ! -s "deploy/secrets/run/$name" ]; then
                                     echo "missing rendered secret: $name" >&2
                                     exit 1
@@ -291,7 +291,7 @@ for path in build/jenkins/image-ref deploy/prod/prod.env \
 done
 for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
             OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
-            GITHUB_CLIENT_SECRET RESEND_API_KEY; do
+            GITHUB_CLIENT_SECRET HCAPTCHA_SECRET_KEY RESEND_API_KEY; do
     [ -s "deploy/secrets/run/$name" ] || {
         echo "the helper cannot see the rendered secret $name" >&2
         exit 1

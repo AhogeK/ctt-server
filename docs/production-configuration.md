@@ -1,9 +1,9 @@
 # Production Configuration
 
 `SPRING_PROFILES_ACTIVE=prod` turns the application into its deployment posture: API documentation is
-off, CORS comes from an explicit origin list, GitHub OAuth credentials are mandatory, and
-`ProductionConfigurationGuard` refuses to start while a development value is still in place. The guard
-collects every violation into one message, so one restart lists everything to fix.
+off, CORS comes from an explicit origin list, GitHub OAuth and hCaptcha credentials are mandatory,
+and `ProductionConfigurationGuard` refuses to start while a development value is still in place. The
+guard collects every violation into one message, so one restart lists everything to fix.
 
 ## Required configuration
 
@@ -17,6 +17,8 @@ collects every violation into one message, so one restart lists everything to fi
 | `TOTP_ENCRYPTION_KEY` | secret file | no fallback in production; the public development value is rejected |
 | `GITHUB_CLIENT_ID` | environment | the production OAuth App |
 | `GITHUB_CLIENT_SECRET` | secret file | must join the production payload before activation |
+| `HCAPTCHA_SITE_KEY` | environment | the site key for the deployed domain; placeholders and the public test keys are rejected |
+| `HCAPTCHA_SECRET_KEY` | secret file | server-side verification secret; must join the production payload before activation |
 | `PASSKEY_RP_ID`, `PASSKEY_ALLOWED_ORIGINS` | environment | the RP ID is a long-lived commitment |
 | `FRONTEND_BASE_URL` | environment | the deployed site; email links, OAuth return and the CORS fallback use it |
 | `CORS_ALLOWED_ORIGINS` | environment | optional, comma-separated; defaults to `FRONTEND_BASE_URL` |
@@ -32,8 +34,8 @@ collects every violation into one message, so one restart lists everything to fi
 `SPRING_CONFIG_IMPORT=optional:configtree:/run/secrets/` maps every mounted file to a property of
 the same name, so secret files are read without exporting anything. Compose already mounts
 `DB_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY` and
-`RESEND_API_KEY` into the application; `TOTP_ENCRYPTION_KEY` and `GITHUB_CLIENT_SECRET` join
-the payloads before a production instance can pass the guard.
+`RESEND_API_KEY` into the application; `TOTP_ENCRYPTION_KEY`, `GITHUB_CLIENT_SECRET` and
+`HCAPTCHA_SECRET_KEY` join the payloads before a production instance can pass the guard.
 
 Render the payload on the production host with `./deploy/secrets/render.sh --env prod`; see
 [Deployment Secrets](deployment-secrets.md).
@@ -47,6 +49,10 @@ Render the payload on the production host with `./deploy/secrets/render.sh --env
   `FRONTEND_BASE_URL`. The base configuration no longer ships the `ctt.example.com` placeholder.
 - `ctt.security.oauth.frontend-url` and `ctt.mail.frontend.base-url` require `FRONTEND_BASE_URL`: a
   production instance cannot silently keep pointing at `localhost:5173`.
+- `ctt.security.hcaptcha.site-key` and `secret-key` keep empty defaults in the base profile, so
+  development, local and test runs skip verification. The guard refuses a blank, placeholder or
+  published test key pair in production, so registration, login and password reset always verify a
+  token there.
 - `ctt.audit.retention.days` defaults to `180`; `AUDIT_RETENTION_DAYS` overrides it and `0` stops
   deletion (in a Compose deployment the variable reaches the container through the production
   overlay described under Compose wiring). The base profile keeps every row.
@@ -116,6 +122,7 @@ after any change to the edge, the tunnel or the firewall.
 | CORS | list is empty, or an entry is not an explicit `https://` host — `localhost`, `127.0.0.1`, `0.0.0.0`, `example.com`, `*` and placeholder words are refused |
 | Frontend URLs | not a public `https://` URL (same placeholder rules) |
 | GitHub OAuth | client id or secret is blank or a development literal |
+| hCaptcha | site key or secret key is blank, a placeholder, or published hCaptcha test credentials; `ctt.security.hcaptcha.verify-url` is not `https://api.hcaptcha.com/siteverify` |
 | JWT key | blank, shorter than 32 characters, or carrying a development word |
 | OAuth encryption key | same as the JWT key |
 | Database password | blank, shorter than 16 characters, or carrying a development word |
@@ -145,9 +152,11 @@ The retention lines must show `enabled: deleting rows older than 180 days` at st
 `200`, and the same path under the application port must answer `404`. See
 [Observability](observability.md).
 
-Removing `GITHUB_CLIENT_SECRET`, pointing `CORS_ALLOWED_ORIGINS` at `https://ctt.example.com`, or
-setting the JWT key to a development literal must stop the application with
-`Production configuration rejected:` and the offending property.
+Removing `GITHUB_CLIENT_SECRET` or `HCAPTCHA_SECRET_KEY`, pointing `CORS_ALLOWED_ORIGINS` at
+`https://ctt.example.com`, or setting the JWT key to a development literal must stop the application
+with `Production configuration rejected:` and the offending property. A registration, login or
+password-reset request without `captchaToken` must answer `SECURITY_006` (`403`): that proves the
+challenge runs instead of being skipped.
 
 ## Shared Redis instance
 

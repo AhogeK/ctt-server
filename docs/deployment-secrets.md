@@ -32,11 +32,11 @@ application), `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`,
 `GRAFANA_ADMIN_PASSWORD`, `RESEND_API_KEY` and `FRP_TOKEN`. The production payload carries
 `DB_PASSWORD` (the `ctt_app` role), `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`,
 `GRAFANA_ADMIN_PASSWORD` and `RESEND_API_KEY`; it has no `POSTGRES_PASSWORD` because production
-uses the host database, not the Compose container, and no `FRP_TOKEN` because the tunnel is host
-infrastructure shared by every stack on that host and is stored once. The production payload also
-carries `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, the paging bot's credentials and its single
-destination chat; the development payload has neither, and the renderer writes both files empty there so
-the Alertmanager mounts stay valid.
+uses the host database, not the Compose container, and no `FRP_TOKEN` because
+the tunnel is host infrastructure shared by every stack on that host and is stored once. The
+production payload also carries `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, the paging bot's
+credentials and its single destination chat; the development payload has neither, and the renderer
+writes both files empty there so the Alertmanager mounts stay valid.
 
 The production payload also carries `PGBACKREST_REPO1_CIPHER_PASS`, a dedicated
 high-entropy passphrase for the encrypted pgBackRest repository. It is not a
@@ -69,11 +69,12 @@ Dumps contain audit rows and encrypted OAuth/TOTP material. Treat all four
 weekly copies as secret-bearing for their roughly 28-day lifetime; deletion
 happens only after a new copy has been verified and published.
 
-The production stack (`deploy/prod/`) adds two keys the production profile requires and the
-payload does not carry yet: `TOTP_ENCRYPTION_KEY` and `GITHUB_CLIENT_SECRET`. Until they are
-added, `ProductionConfigurationGuard` rejects the start and names both, which is why the deploy
-job checks the rendered files before it replaces a colour. Edit either payload with
-`sops deploy/secrets/secrets.enc.yaml` or `sops deploy/secrets/secrets.prod.enc.yaml`.
+The production stack (`deploy/prod/`) adds three keys the production profile requires and the
+payload does not carry yet: `TOTP_ENCRYPTION_KEY`, `GITHUB_CLIENT_SECRET` and
+`HCAPTCHA_SECRET_KEY`. Until they are added, `ProductionConfigurationGuard` rejects the start and
+names each, which is why the deploy job checks the rendered files before it replaces a colour. Edit
+either payload with `sops deploy/secrets/secrets.enc.yaml` or
+`sops deploy/secrets/secrets.prod.enc.yaml`.
 
 One constraint remains: the Redis password is **shared by every database on the instance**. Redis
 has one `requirepass` and only the `default` user, and database `1` belongs to another service, so
@@ -118,8 +119,8 @@ How each service consumes the files:
 
 - **Application**: `SPRING_CONFIG_IMPORT=optional:configtree:/run/secrets/` turns every
   mounted file into a property named after the file, so the existing `${DB_PASSWORD}`,
-  `${REDIS_PASSWORD}`, `${JWT_SECRET_KEY}`, `${OAUTH_TOKEN_ENCRYPTION_KEY}` and
-  `${RESEND_API_KEY}` placeholders resolve without any code change.
+  `${REDIS_PASSWORD}`, `${JWT_SECRET_KEY}`, `${OAUTH_TOKEN_ENCRYPTION_KEY}`,
+  `${RESEND_API_KEY}` and `${HCAPTCHA_SECRET_KEY}` placeholders resolve without any code change.
 - **PostgreSQL**: `POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password`.
 - **Redis**: a small wrapper writes a config file on tmpfs, hands it to the `redis` user and
   execs the server, so the password stays out of the process list; the health check reads the
@@ -147,9 +148,9 @@ Missing values stop the deployment instead of starting a half-configured service
   (`invalid mount config … bind source path does not exist`);
 - the JWT key is empty → `SecurityProperties.JwtProperties` rejects the blank value at
   startup (`@NotBlank`);
-- the production profile still carries a development value or a placeholder → `ProductionConfigurationGuard`
-  rejects the startup and lists every offending property (see
-  [Production Configuration](production-configuration.md)).
+- the production profile still carries a development value, a placeholder, or an empty or public
+  test hCaptcha pair → `ProductionConfigurationGuard` rejects the startup and lists every offending
+  property (see [Production Configuration](production-configuration.md)).
 
 ## Rotation
 
