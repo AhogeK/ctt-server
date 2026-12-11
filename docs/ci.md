@@ -55,6 +55,7 @@ still move by hand.
 | `quality` | `./scripts/tests/pgbackrest-test.sh` | an archive wrapper, restore guard, metrics failure path or installed script layout no longer behaves as documented |
 | `quality` | `./scripts/tests/preflight-scope-test.sh` | the local classifier, this workflow, or a load/drill gate loses a trigger the other side relies on |
 | `quality` | `./scripts/load/tests/load-harness-test.sh` (when the classifier flags either harness tree) | the load runner's thresholds, configuration validation, exit codes or output contract no longer behave as documented |
+| `quality` | `./scripts/load/tests/release-under-load-test.sh` (when the classifier flags either load tree) | the cutover wrapper's ordering, p95 units, window coverage, URL path, duration arithmetic, pinned commands, cleanup or refusal behaviour no longer matches its contract |
 | `quality` | `./scripts/drills/verify.sh` (when the classifier flags either harness tree) | a drill stops parsing, a guard runs after an external command, or a dry run invokes a host command |
 | `migrations` | `scripts/check-migrations.sh` | a migration renames or drops something the running version still reads, edits a migration `master` already applied, or a file name breaks the `V<timestamp>__<name>.sql` shape |
 | `migrations` | `scripts/tests/check-migrations-test.sh` | the static gate stops catching a shape it claims to: the regression test and the gate disagree |
@@ -96,15 +97,16 @@ than the schema. That scope
 lives in two places, the classifier and `scripts/preflight.sh`, and both have
 to change together.
 
-The load harness and the fault drills follow the same rule. Their self-tests
-run when the range touches `scripts/load`, `deploy/load`, `scripts/drills` or
-`deploy/drills`; a push to `master` runs them because the classifier answers
-`load_drills=true` for every push. Neither needs k6, a live stack or Docker —
-they drive the runner and the guards through stubs — so the gate stays
-deterministic. `scripts/tests/preflight-scope-test.sh` guards the wiring
-itself: it checks the local classifier and this workflow, then runs the real
+The load harness, the cutover-under-load wrapper and the fault drills follow
+the same rule. Their self-tests run when the range touches `scripts/load`,
+`deploy/load`, `scripts/drills` or `deploy/drills`; a push to `master` runs
+them because the classifier answers `load_drills=true` for every push. None
+needs k6, a live stack or Docker — they drive the runner, the release wrapper
+and the guards through stubs — so the gate stays deterministic.
+`scripts/tests/preflight-scope-test.sh` guards the wiring itself: it checks
+the local classifier and this workflow, then runs the real
 `scripts/preflight.sh` against throwaway repositories with one changed tree at
-a time, so a deleted trigger or gate is red there rather than only in the next
+time, so a deleted trigger or gate is red there rather than only in the next
 drill.
 
 The drill needs Docker and a warm Gradle cache: about twenty seconds warm, a
@@ -377,8 +379,9 @@ and the deployment-facts privacy scan always (the scan prints class and
 `file:line` only, never the matched value), the full suite when code changed,
 a cold resolve when the resolution wiring changed, the image when a build input
 changed, the migration gates when the schema or one of those gates changed,
-the load-harness and fault-drill self-tests when either harness tree changed,
-the scope test that guards this wiring when the gate files changed,
+the load-harness, cutover-under-load and fault-drill self-tests when any
+harness tree changed, the scope test that guards this wiring when the gate
+files changed,
 the pgBackRest shell tests and pinned promtool rule checks when backup code or
 alert rules changed, and — with `--master` — a refusal to carry AI-only paths
 into a branch bound for master. The scan is paired with its behavior test; both

@@ -78,6 +78,7 @@ abort("the classifier does not publish load_drills") unless script.include?("loa
 steps = jobs.fetch("quality").fetch("steps")
 {
   "./scripts/load/tests/load-harness-test.sh" => "load harness",
+  "./scripts/load/tests/release-under-load-test.sh" => "cutover under load",
   "./scripts/drills/verify.sh" => "fault drills",
 }.each do |command, label|
   step = steps.find { |candidate| candidate["run"].to_s.strip == command }
@@ -232,6 +233,12 @@ mutated_step="$fixture/ci-no-drills-step.yml"
 grep -vF 'run: ./scripts/drills/verify.sh' .github/workflows/ci.yml >"$mutated_step"
 if check_ci "$mutated_step" 2>/dev/null; then
   fail 'a deleted CI gate step still passed the wiring check'
+fi
+
+mutated_cutover_step="$fixture/ci-no-cutover-step.yml"
+grep -vF 'run: ./scripts/load/tests/release-under-load-test.sh' .github/workflows/ci.yml >"$mutated_cutover_step"
+if check_ci "$mutated_cutover_step" 2>/dev/null; then
+  fail 'a deleted cutover CI step still passed the wiring check'
 fi
 
 # A git hook exports its repository's environment for the checkout it judges.
