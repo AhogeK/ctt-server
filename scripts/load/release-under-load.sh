@@ -21,6 +21,11 @@
 #                  baseline_ms * CTT_CUTOVER_P95_FACTOR + CTT_CUTOVER_P95_ALLOWANCE_MS)
 #            converted to seconds for the comparison, and every observation
 #            sample must be present and at or below it;
+#            After the switch marker the p95 is measured on slot="$colour"
+#            only; the combined value is kept in combined-p95.tsv as context.
+#            The first unavailable target samples are tolerated for
+#            CTT_CUTOVER_P95_GRACE_S (default 30, two 15s scrapes), then a
+#            missing target p95 is a breach.
 #   traffic  the request rate must stay above CTT_CUTOVER_MIN_REQUEST_RATE so a
 #            silent load cannot make the window look healthy.
 #
@@ -32,13 +37,15 @@
 # probe job are checked as well, and the pinned stack file is exported to both
 # children so an environment override cannot select local or production.
 #
-# Before the switch the pinned warmup runner pays the new colour's one-time
-# JIT and lazy class-loading cost on the same authenticated path the steady
-# load uses. It is exported to the release as CTT_RELEASE_WARMUP; the release
-# then waits CTT_CUTOVER_WARMUP_SETTLE_S (default 65s, one minute p95 window
-# plus margin) so those cold samples cannot judge the first post-switch
-# sample. CTT_LOAD_API_KEY and CTT_LOAD_DEVICE_ID, already required for the
-# load, are what it warms with.
+# Before the switch the pinned warmup runner pays the new colour's cold path on
+# the same authenticated request and through the same edge the steady load uses.
+# The release temporarily points the edge at the ready target, runs the warmup
+# at the steady cadence, and only succeeds when the measured last-round p95 is
+# under the contract; it then puts the old colour back and waits
+# CTT_CUTOVER_WARMUP_SETTLE_S (default 65s, one minute p95 window plus margin)
+# so the warmup samples cannot judge the first post-switch sample.
+# CTT_LOAD_API_KEY/CTT_LOAD_API_KEY_FILE and CTT_LOAD_DEVICE_ID, already
+# required for the load, are what it warms with.
 #
 # Samples after the release starts but before its switch marker are preparation:
 # they go to warmup.tsv and are not p95-judged. samples.tsv and the p95 gate
@@ -98,11 +105,12 @@ Options:
 
 Warmup:
   The pinned warmup runner (scripts/load/warmup-colour.sh, or
-  CTT_CUTOVER_WARMUP) is exported to the release as CTT_RELEASE_WARMUP. After
-  the new colour is ready it warms the authenticated pull path with the same
-  CTT_LOAD_API_KEY/CTT_LOAD_DEVICE_ID the load uses. The release then waits
-  CTT_CUTOVER_WARMUP_SETTLE_S (default 65) so the cold warmup samples leave
-  the one-minute p95 window before the first post-switch sample.
+  CTT_CUTOVER_WARMUP) is exported to the release as CTT_RELEASE_WARMUP. The
+  release temporarily points the edge at the new colour, warms the
+  authenticated pull at the steady cadence (10 VUs, a pull every 15s), and
+  refuses to cut over unless the measured last-round p95 is under the
+  contract. It then puts the old colour back and waits
+  CTT_CUTOVER_WARMUP_SETTLE_S (default 65) before the real switch.
 
 Environment:
   CTT_STACK_FILE must resolve to deploy/staging/stack.env. The stack's
@@ -342,12 +350,13 @@ sample_interval=${CTT_CUTOVER_SAMPLE_INTERVAL_S:-10}
 factor=${CTT_CUTOVER_P95_FACTOR:-1.5}
 allowance=${CTT_CUTOVER_P95_ALLOWANCE_MS:-50}
 p95_max=${CTT_CUTOVER_P95_MAX_MS:-300}
+p95_grace=${CTT_CUTOVER_P95_GRACE_S:-30}
 start_timeout=${CTT_CUTOVER_LOAD_START_TIMEOUT_S:-180}
 stop_timeout=${CTT_CUTOVER_LOAD_STOP_TIMEOUT_S:-15}
 min_rate=${CTT_CUTOVER_MIN_REQUEST_RATE:-0.2}
 prep_allowance=${CTT_CUTOVER_PREP_ALLOWANCE_S:-600}
 warmup_requested=${CTT_CUTOVER_WARMUP:-scripts/load/warmup-colour.sh}
-warmup_timeout=${CTT_CUTOVER_WARMUP_TIMEOUT_S:-120}
+warmup_timeout=${CTT_CUTOVER_WARMUP_TIMEOUT_S:-420}
 warmup_settle=${CTT_CUTOVER_WARMUP_SETTLE_S:-65}
 load_duration=${duration_arg:-${CTT_LOAD_DURATION:-1h}}
 curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
@@ -377,6 +386,7 @@ require_uint 'preparation allowance' "$prep_allowance"
 require_uint 'warmup timeout' "$warmup_timeout"
 [ "$warmup_timeout" -ge 1 ] || die_usage 'warmup timeout must be at least 1 second'
 require_uint 'warmup settle' "$warmup_settle"
+require_uint 'p95 grace' "$p95_grace"
 
 load_is_duration "$load_duration" ||
   die_usage "load duration must be a k6 duration such as 30s, 10m or 1h: $load_duration"
@@ -486,6 +496,9 @@ fi
 export CTT_RELEASE_WARMUP="$warmup_cmd"
 export CTT_RELEASE_WARMUP_TIMEOUT_S="$warmup_timeout"
 export CTT_RELEASE_WARMUP_SETTLE_S="$warmup_settle"
+export CTT_LOAD_WARMUP_MAX_P95_MS="$p95_max"
+export CTT_LOAD_WARMUP_VUS="${CTT_LOAD_VUS:-10}"
+export CTT_LOAD_WARMUP_INTERVAL_S="${CTT_LOAD_POLL_INTERVAL_S:-15}"
 export CTT_WARMUP_K6="$k6_bin"
 
 started_utc=$(date -u +%Y%m%dT%H%M%SZ)
@@ -496,11 +509,13 @@ out_dir=$(cd "$out_dir" && pwd -P)
 
 fivexx_query='sum(increase(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green",status=~"5.."}[60s])) or vector(0)'
 p95_query='histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="ctt-server",slot=~"blue|green"}[1m])))'
+p95_query_target="histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job=\"ctt-server\",slot=\"$colour\"}[1m])))"
 rate_query='sum(rate(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green"}[1m]))'
 probe_query="max(probe_success{job=\"$CTT_PROBE_JOB\"})"
 {
   printf 'fivexx=%s\n' "$fivexx_query"
   printf 'p95=%s\n' "$p95_query"
+  printf 'p95_target=%s\n' "$p95_query_target"
   printf 'request_rate=%s\n' "$rate_query"
   printf 'probe=%s\n' "$probe_query"
 } >"$out_dir/queries.txt"
@@ -509,6 +524,7 @@ warmup_tsv="$out_dir/warmup.tsv"
 baseline_tsv="$out_dir/baseline.tsv"
 samples_tsv="$out_dir/samples.tsv"
 final_tsv="$out_dir/final-sample.tsv"
+combined_tsv="$out_dir/combined-p95.tsv"
 breach_file="$out_dir/breach.txt"
 stop_file="$out_dir/.sampling-stop"
 # A reused evidence directory may still hold the previous run's stop file. The
@@ -528,6 +544,7 @@ printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$baseline_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$samples_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$final_tsv"
+printf 'utc\tcombined_p95_ms\n' >"$combined_tsv"
 : >"$breach_file"
 : >"$out_dir/load.log"
 
@@ -652,11 +669,23 @@ stop_load() {
 
 collect_sample() {
   SAMPLE_FIVE=$(prom_query "$fivexx_query")
-  SAMPLE_P95=$(prom_query "$p95_query")
+  SAMPLE_P95_COMBINED=$(prom_query "$p95_query")
+  SAMPLE_P95_TARGET=$(prom_query "$p95_query_target")
+  if [ -e "$switch_marker" ]; then
+    SAMPLE_P95=$SAMPLE_P95_TARGET
+  else
+    SAMPLE_P95=$SAMPLE_P95_COMBINED
+  fi
   SAMPLE_RATE=$(prom_query "$rate_query")
   SAMPLE_PROBE=$(prom_query "$probe_query")
   SAMPLE_EDGE=$(edge_status)
   if load_is_alive; then SAMPLE_ALIVE=1; else SAMPLE_ALIVE=0; fi
+  combined_ms=''
+  case "$SAMPLE_P95_COMBINED" in
+    '' | NaN) ;;
+    *) combined_ms=$(seconds_to_ms "$SAMPLE_P95_COMBINED") ;;
+  esac
+  printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$combined_ms" >>"$combined_tsv"
 }
 
 sample_breaches() {
@@ -668,7 +697,18 @@ sample_breaches() {
   fi
   if [ "${p95_enforced:-1}" -eq 1 ]; then
     if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
-      b="$b,p95_unavailable"
+      marker_epoch=0
+      if [ -e "$switch_marker" ]; then
+        marker_epoch=$(cat "$switch_marker" 2>/dev/null || printf '0')
+      fi
+      case "$marker_epoch" in '' | *[!0-9]*) marker_epoch=0 ;; esac
+      # A target rate needs two scrapes after the switch. Tolerate the first
+      # unavailable sample(s), then a missing target p95 is a real breach.
+      if [ "$marker_epoch" -gt 0 ] && [ "$(date +%s)" -le $((marker_epoch + p95_grace)) ]; then
+        :
+      else
+        b="$b,p95_unavailable"
+      fi
     elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
       p95_ms=$(seconds_to_ms "$SAMPLE_P95")
       b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
@@ -760,6 +800,7 @@ write_environment() {
     printf 'release_warmup=%s\n' "$warmup_cmd"
     printf 'warmup_timeout_s=%s\n' "$warmup_timeout"
     printf 'warmup_settle_s=%s\n' "$warmup_settle"
+    printf 'warmup_max_p95_ms=%s\n' "${warmup_max_p95:-unmeasured}"
     printf 'warmup_k6=%s\n' "${k6_bin:-k6}"
     printf 'baseline_s=%s\n' "$baseline"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
@@ -768,6 +809,7 @@ write_environment() {
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
     printf 'p95_max_ms=%s\n' "$p95_max"
+    printf 'p95_grace_s=%s\n' "$p95_grace"
     printf 'request_rate_floor_per_s=%s\n' "$min_rate"
     printf 'load_start_timeout_s=%s\n' "$start_timeout"
     printf 'load_stop_timeout_s=%s\n' "$stop_timeout"
@@ -813,6 +855,7 @@ write_verdict() {
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
     printf 'p95_max_ms=%s\n' "$p95_max"
+    printf 'p95_grace_s=%s\n' "$p95_grace"
     printf 'fivexx_rule=sum(increase(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green",status=~"5.."}[60s])) == 0\n'
     printf 'fivexx_max=%s\n' "$(max_fivexx)"
     printf 'request_rate_floor_per_s=%s\n' "$min_rate"
@@ -997,6 +1040,11 @@ baseline_p95_ms=$(seconds_to_ms "$baseline_p95_s")
 p95_limit_s=$(awk -v b="$baseline_p95_s" -v f="$factor" -v a="$allowance" -v m="$p95_max" \
   'BEGIN { l = b * f + a / 1000; max = m / 1000; if (l > max) l = max; printf "%.6f", l }')
 p95_limit_ms=$(seconds_to_ms "$p95_limit_s")
+# The gate the new colour must meet before the switch is the same
+# baseline-relative limit the observation window judges, not the looser
+# release contract: a warmup p95 that would fail the window must abort.
+warmup_max_p95=$(awk -v v="$p95_limit_ms" 'BEGIN { printf "%d", v }')
+export CTT_LOAD_WARMUP_MAX_P95_MS="$warmup_max_p95"
 
 printf '== baseline p95=%sms (%s samples), limit=%sms; releasing %s for %ss\n' \
   "$baseline_p95_ms" "$baseline_count" "$p95_limit_ms" "$colour" "$observe"

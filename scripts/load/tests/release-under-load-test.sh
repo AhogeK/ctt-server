@@ -167,7 +167,11 @@ case "$query" in
   *histogram_quantile*)
     switched=0
     [ -f "${CTT_RELEASE_SWITCH_MARKER:-/nonexistent-switch}" ] && switched=1
-    if [ "$switched" = 1 ] && [ -n "${FAKE_CURL_P95_POST_SWITCH:-}" ]; then
+    target=0
+    case "$query" in *'slot="green"'*) target=1 ;; esac
+    if [ "$target" = 1 ] && [ -n "${FAKE_CURL_P95_TARGET:-}" ]; then
+      emit "$FAKE_CURL_P95_TARGET"
+    elif [ "$switched" = 1 ] && [ -n "${FAKE_CURL_P95_POST_SWITCH:-}" ]; then
       emit "$FAKE_CURL_P95_POST_SWITCH"
     elif [ "$obs" = 1 ] && [ -n "${FAKE_CURL_P95_PREP:-}" ]; then
       emit "$FAKE_CURL_P95_PREP"
@@ -295,6 +299,7 @@ start_case() {
     "CTT_CUTOVER_LOAD_START_TIMEOUT_S=$start_timeout"
     "CTT_CUTOVER_LOAD_STOP_TIMEOUT_S=2"
     "CTT_CUTOVER_MIN_REQUEST_RATE=0.2"
+    "CTT_CUTOVER_P95_GRACE_S=0"
     "CTT_LOAD_API_KEY=$api_key"
     "CTT_LOAD_DEVICE_ID=$device"
     "FAKE_LOAD_ARGS_FILE=$load_args"
@@ -464,7 +469,7 @@ assert_file_contains 'the release gets the chosen colour and window' 'green --ob
 assert_file_contains 'release arguments pass through after --' '--no-jar' "$release_args"
 assert_file_contains 'the release is told the pinned warmup' \
   "$repo/scripts/load/warmup-colour.sh" "$release_warmup"
-assert_file_contains 'the warmup timeout is explicit' '120' "$release_warmup_timeout"
+assert_file_contains 'the warmup timeout is explicit' '420' "$release_warmup_timeout"
 assert_file_contains 'the warmup settle covers the p95 window' '65' "$release_warmup_settle"
 assert_file_contains 'the evidence records the staging stack' 'stack_file=deploy/staging/stack.env' "$out/environment.txt"
 assert_file_contains 'the evidence records the baseline' 'baseline_p95_ms=40.000' "$out/verdict.txt"
@@ -518,6 +523,16 @@ assert_contains 'the cutover passes with a cold preparation' 'CUTOVER: PASS'
 assert_file_contains 'the preparation p95 is retained for diagnosis' \
   '500.000' "$out/warmup.tsv"
 assert_file_not_contains 'the post-switch p95 series excludes the cold preparation' \
+  '500.000' "$out/samples.tsv"
+
+start_case post-switch-target-only
+run_cmd env "${common[@]}" FAKE_CURL_P95=0.040 FAKE_CURL_P95_POST_SWITCH=0.500 \
+  FAKE_CURL_P95_TARGET=0.040 "$script" green --observe 1 --out-dir "$out" -- --no-jar
+assert_status 'the serving-colour p95 is judged alone after the switch' 0
+assert_contains 'the combined context cannot fail the target-only gate' 'CUTOVER: PASS'
+assert_file_contains 'the combined post-switch p95 is retained as context' \
+  '500.000' "$out/combined-p95.tsv"
+assert_file_not_contains 'the judged samples use the target slot only' \
   '500.000' "$out/samples.tsv"
 
 # --- p95 units and breaches ----------------------------------------------
@@ -696,18 +711,25 @@ if [ $# -eq 0 ]; then
 fi
 seen=0
 [ -s "${FAKE_WARMUP_LOG:-/nonexistent}" ] && seen=1
-printf 'switch %s warmup_seen=%s\n' "$1" "$seen" >>"${FAKE_SWITCH_LOG:?}"
+marker=0
+[ -f "${CTT_RELEASE_SWITCH_MARKER:-/nonexistent}" ] && marker=1
+printf 'switch %s marker=%s warmup_seen=%s\n' "$1" "$marker" "$seen" >>"${FAKE_SWITCH_LOG:?}"
+printf 'switch %s marker=%s\n' "$1" "$marker" >>"${FAKE_ORDER_LOG:?}"
 STUB
 chmod +x "$release_repo/deploy/lib/switch-colour.sh"
 
-for stub in docker sleep; do
-  cat >"$fixture/release-bin/$stub" <<'STUB'
+cat >"$fixture/release-bin/docker" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"${FAKE_STUB_LOG:?}"
+printf 'docker %s\n' "$*" >>"${FAKE_STUB_LOG:?}"
 exit 0
 STUB
-  chmod +x "$fixture/release-bin/$stub"
-done
+cat >"$fixture/release-bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"${FAKE_STUB_LOG:?}"
+printf 'sleep %s\n' "$*" >>"${FAKE_ORDER_LOG:?}"
+exit 0
+STUB
+chmod +x "$fixture/release-bin/docker" "$fixture/release-bin/sleep"
 
 cat >"$fixture/release-bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -735,6 +757,7 @@ chmod +x "$fixture/release-bin/curl"
 cat >"$fixture/warmup-stub" <<'STUB'
 #!/usr/bin/env bash
 printf 'colour=%s url=%s\n' "${CTT_TARGET_COLOUR:-}" "${CTT_TARGET_URL:-}" >"${FAKE_WARMUP_LOG:?}"
+printf 'warmup %s %s\n' "${CTT_TARGET_COLOUR:-}" "${CTT_TARGET_URL:-}" >>"${FAKE_ORDER_LOG:?}"
 exit "${FAKE_WARMUP_EXIT:-0}"
 STUB
 chmod +x "$fixture/warmup-stub"
@@ -749,30 +772,55 @@ release_common=(
   "FAKE_SWITCH_LOG=$fixture/release-switch.log"
   "FAKE_STUB_LOG=$fixture/release-stub.log"
   "FAKE_CURL_LOG=$fixture/release-curl.log"
+  "FAKE_ORDER_LOG=$fixture/release-order.log"
+  "CTT_RELEASE_SWITCH_MARKER=$fixture/release-switch.marker"
 )
-reset_release() { rm -f "$fixture"/release-*.log; }
+reset_release() { rm -f "$fixture"/release-*.log "$fixture/release-switch.marker"; }
 release_cmd="$release_repo/deploy/lib/release.sh"
 
 reset_release
 run_cmd env "${release_common[@]}" "$release_cmd" green --no-build --observe 1
 assert_status 'a warm release exits zero' 0
-assert_contains 'the release names the warmup' '[3/4] warming green'
-assert_file_contains 'the warmup targets the new colour' \
-  'colour=green url=http://127.0.0.1:28082/ctt-server' "$fixture/release-warmup.log"
-assert_file_contains 'the release waits the p95 window out' '65' "$fixture/release-stub.log"
-assert_file_contains 'the switch follows the warmup' 'switch green warmup_seen=1' "$fixture/release-switch.log"
+assert_contains 'the release names the edge warmup' '[3/4] warming green through the edge'
+assert_file_contains 'the warmup targets the edge path' \
+  'colour=green url=http://127.0.0.1:28080/ctt-server' "$fixture/release-warmup.log"
+assert_file_contains 'the temporary edge switch precedes the warmup' \
+  'switch green marker=0 warmup_seen=0' "$fixture/release-switch.log"
+assert_file_contains 'the old colour is put back after the warmup' \
+  'switch blue marker=0' "$fixture/release-switch.log"
+assert_file_contains 'the final switch follows the warmup' \
+  'switch green marker=1 warmup_seen=1' "$fixture/release-switch.log"
+if awk '
+    /^switch green marker=0/ { temp = NR }
+    /^warmup green / { warm = NR }
+    /^switch blue marker=0/ { back = NR }
+    /^sleep 65$/ { settle = NR }
+    /^switch green marker=1/ { final = NR }
+    END { exit !(temp && warm && back && settle && final && temp < warm && warm < back && back < settle && settle < final) }
+  ' "$fixture/release-order.log"; then
+  pass
+else
+  fail_case 'the warmup, switch-back and settle precede the final switch' \
+    "order: $(tr '\n' '|' <"$fixture/release-order.log" 2>/dev/null)"
+fi
 
 reset_release
 run_cmd env "${release_common[@]}" FAKE_WARMUP_EXIT=1 "$release_cmd" green --no-build --observe 1
 assert_status 'a failed warmup exits non-zero' 1
 assert_contains 'the failed warmup is named' 'warmup failed'
-assert_file_absent 'a failed warmup does not switch traffic' "$fixture/release-switch.log"
+assert_file_contains 'a failed warmup restores the old colour' \
+  'switch blue marker=0' "$fixture/release-switch.log"
+assert_file_not_contains 'a failed warmup never makes the final switch' \
+  'switch green marker=1' "$fixture/release-switch.log"
 
 reset_release
 run_cmd env "${release_common[@]}" CTT_RELEASE_WARMUP= "$release_cmd" green --no-build --observe 1
 assert_status 'a release without a warmup hook still works' 0
 assert_file_absent 'no warmup runs when the hook is unset' "$fixture/release-warmup.log"
-assert_file_contains 'the switch still happens without a warmup' 'switch green warmup_seen=0' "$fixture/release-switch.log"
+assert_file_contains 'the switch still happens without a warmup' \
+  'switch green marker=1 warmup_seen=0' "$fixture/release-switch.log"
+assert_file_not_contains 'no settle runs without a warmup' \
+  'sleep 65' "$fixture/release-order.log"
 
 reset_release
 run_cmd env "${release_common[@]}" CTT_RELEASE_WARMUP="$fixture/no-such-warmup" \
@@ -800,41 +848,66 @@ assert_contains 'warmup help shows the standalone command' 'warmup-colour.sh'
 
 run_cmd env "CTT_LOAD_DEVICE_ID=$device" "$warmup_runner"
 assert_status 'warmup without a target is a configuration error' 2
-assert_contains 'the missing target is named' 'no target colour URL'
+assert_contains 'the missing target is named' 'no target URL'
 
 run_cmd env "CTT_LOAD_DEVICE_ID=$device" "$warmup_runner" \
-  --base-url http://127.0.0.1:28082/ctt-server
+  --base-url http://127.0.0.1:28080/ctt-server
 assert_status 'warmup without an API key is a configuration error' 2
 assert_contains 'the missing API key is named' 'CTT_LOAD_API_KEY'
 
 run_cmd env "CTT_LOAD_API_KEY=$api_key" "$warmup_runner" \
-  --base-url http://127.0.0.1:28082/ctt-server
+  --base-url http://127.0.0.1:28080/ctt-server
 assert_status 'warmup without a device is a configuration error' 2
 assert_contains 'the missing device is named' 'CTT_LOAD_DEVICE_ID'
 
 run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
-  "$warmup_runner" --base-url http://127.0.0.1:28082/ctt-server --k6 "$fixture/no-k6"
+  "$warmup_runner" --base-url http://127.0.0.1:28080/ctt-server --k6 "$fixture/no-k6"
 assert_status 'warmup without k6 is a dependency failure' 3
 assert_contains 'the missing k6 is named' 'k6 is required'
 
 run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
+  "$warmup_runner" --base-url http://192.0.2.1:28080/ctt-server --k6 "$fake_k6"
+assert_status 'a warmup outside loopback is refused by default' 2
+assert_contains 'the remote refusal names the acceptance switch' 'CTT_LOAD_ALLOW_REMOTE=1'
+
+run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
   "FAKE_K6_ARGS=$fixture/warmup-k6.args" "FAKE_K6_ENV=$fixture/warmup-k6.env" \
-  "$warmup_runner" --base-url http://127.0.0.1:28082/ctt-server/ --k6 "$fake_k6" --vus 4 --rounds 2
+  CTT_LOAD_ALLOW_REMOTE=1 \
+  "$warmup_runner" --base-url http://192.0.2.1:28080/ctt-server --k6 "$fake_k6"
+assert_status 'a remote warmup with the acceptance switch exits zero' 0
+
+key_file="$fixture/warmup-key"
+printf '  %s\r\nignored-second-line\n' "$api_key" >"$key_file"
+run_cmd env "CTT_LOAD_API_KEY=" "CTT_LOAD_API_KEY_FILE=$key_file" "CTT_LOAD_DEVICE_ID=$device" \
+  "FAKE_K6_ARGS=$fixture/warmup-k6.args" "FAKE_K6_ENV=$fixture/warmup-k6.env" \
+  "$warmup_runner" --base-url http://127.0.0.1:28080/ctt-server --k6 "$fake_k6"
+assert_status 'a warmup key file is accepted' 0
+assert_file_contains 'the key file is trimmed and exported' \
+  "CTT_LOAD_API_KEY=$api_key" "$fixture/warmup-k6.env"
+assert_not_contains 'the warmup key is never printed' "$api_key"
+
+run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
+  "FAKE_K6_ARGS=$fixture/warmup-k6.args" "FAKE_K6_ENV=$fixture/warmup-k6.env" \
+  "$warmup_runner" --base-url http://127.0.0.1:28080/ctt-server/ --k6 "$fake_k6" \
+  --vus 4 --rounds 3 --measure-from 1 --interval 15 --max-p95-ms 250
 assert_status 'a warmup with k6 exits zero' 0
 assert_file_contains 'k6 runs the warmup scenario' \
   "run $root/scripts/load/k6/warmup-poll.js" "$fixture/warmup-k6.args"
 assert_file_contains 'the base URL is passed without a trailing slash' \
-  'CTT_LOAD_BASE_URL=http://127.0.0.1:28082/ctt-server' "$fixture/warmup-k6.env"
+  'CTT_LOAD_BASE_URL=http://127.0.0.1:28080/ctt-server' "$fixture/warmup-k6.env"
 assert_file_contains 'the VU count is passed' 'CTT_LOAD_WARMUP_VUS=4' "$fixture/warmup-k6.env"
-assert_file_contains 'the round count is passed' 'CTT_LOAD_WARMUP_ROUNDS=2' "$fixture/warmup-k6.env"
+assert_file_contains 'the round count is passed' 'CTT_LOAD_WARMUP_ROUNDS=3' "$fixture/warmup-k6.env"
+assert_file_contains 'the steady interval is passed' 'CTT_LOAD_WARMUP_INTERVAL_S=15' "$fixture/warmup-k6.env"
+assert_file_contains 'the measured round is passed' 'CTT_LOAD_WARMUP_MEASURE_FROM=1' "$fixture/warmup-k6.env"
+assert_file_contains 'the measured p95 contract is passed' 'CTT_LOAD_WARMUP_MAX_P95_MS=250' "$fixture/warmup-k6.env"
 
 run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
   "FAKE_K6_ARGS=$fixture/warmup-k6.args" "FAKE_K6_ENV=$fixture/warmup-k6.env" FAKE_K6_EXIT=99 \
-  "$warmup_runner" --base-url http://127.0.0.1:28082/ctt-server --k6 "$fake_k6"
+  "$warmup_runner" --base-url http://127.0.0.1:28080/ctt-server --k6 "$fake_k6"
 assert_status 'a failed warmup returns k6 status' 99
 
 run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
-  "$warmup_runner" --base-url http://user:secret@127.0.0.1:28082/ctt-server --k6 "$fake_k6"
+  "$warmup_runner" --base-url http://user:secret@127.0.0.1:28080/ctt-server --k6 "$fake_k6"
 assert_status 'a warmup URL with credentials is refused' 2
 assert_not_contains 'the warmup URL secret is not printed' 'secret'
 
