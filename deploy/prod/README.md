@@ -29,13 +29,14 @@ cannot take 8082 because that is its own management port.
 ## Preparing the host, once
 
 1. `cp deploy/prod/prod.env.example deploy/prod/prod.env` and fill it in
-   (origins, GitHub OAuth client id, WebAuthn RP id, sender address). It is
-   git-ignored: the values name one deployment.
+   (origins, GitHub OAuth client id, WebAuthn RP id, hCaptcha site key, sender
+   address). It is git-ignored: the values name one deployment.
 2. Make sure `deploy/secrets/secrets.prod.enc.yaml` carries every key the
    production guard requires — `DB_PASSWORD`, `REDIS_PASSWORD`,
    `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`, `TOTP_ENCRYPTION_KEY`,
-   `GITHUB_CLIENT_SECRET`, `RESEND_API_KEY`. A missing key fails the start, by
-   design; the deploy job checks the rendered files before it switches anything.
+   `GITHUB_CLIENT_SECRET`, `HCAPTCHA_SECRET_KEY`, `RESEND_API_KEY`. A missing key
+   fails the start, by design; the deploy job checks the rendered files before it
+   switches anything.
 3. Create the database and the role the application uses (`ctt_server_prod`,
    role `ctt_app`) — Flyway builds the schema on the first start, and nothing
    copies development data.

@@ -514,14 +514,15 @@ public class AuthController {
      * <p>Security mechanisms:
      *
      * <ul>
-     *   <li>Rate limiting: 3 requests per 10 minutes per email address
+     *   <li>Rate limiting: 3 requests per 10 minutes per email address and 30 per hour per IP
+     *   <li>Bot protection: hCaptcha token verified before the email lookup
      *   <li>Input validation: {@code @Valid} triggers JSR-380 validation on DTO
      *   <li>Audit logging: All requests logged (PASSWORD_RESET_REQUESTED or
      *       PASSWORD_RESET_EMAIL_NOT_FOUND)
      *   <li>IP/User-Agent extraction: Automatically handled by RequestContext
      * </ul>
      *
-     * @param request the password reset request containing email (validated)
+     * @param request the password reset request containing email and captcha token (validated)
      * @param httpRequest the HTTP request for IP/User-Agent extraction
      * @return success response (always 200 OK for anti-enumeration)
      */
@@ -530,7 +531,8 @@ public class AuthController {
             description =
                     "Password reset request endpoint with anti-enumeration protection. "
                             + "Always returns 200 OK regardless of email existence to prevent email enumeration attacks. "
-                            + "Security mechanisms include rate limiting (3/10min per email), input validation, audit logging, "
+                            + "Security mechanisms include rate limiting (3/10min per email, 30/hour per IP), "
+                            + "hCaptcha verification, input validation, audit logging, "
                             + "and automatic IP/User-Agent extraction")
     @ApiResponses(
             value = {
@@ -572,9 +574,12 @@ public class AuthController {
             keyExpression = "#request.email",
             limit = 3,
             windowSeconds = 600)
+    @RateLimit(type = RateLimitType.IP, limit = 30, windowSeconds = 3600)
     @PostMapping("/password-reset/request")
     public ResponseEntity<RestApiResponse<EmptyResponse>> requestPasswordReset(
             @Valid @RequestBody PasswordResetRequest request, HttpServletRequest httpRequest) {
+
+        captchaService.verifyCaptcha(request.captchaToken());
 
         String ip = RequestContext.current().map(RequestInfo::clientIp).orElse(null);
         String userAgent = httpRequest.getHeader(HttpHeaders.USER_AGENT);
