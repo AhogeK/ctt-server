@@ -29,8 +29,10 @@
 
 - **统一流水线（默认）**：计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR（可多 agent 并行在 PR 交互直至关闭） → 合并结束。提交、推送、PR 创建/合并、master 写操作按流水线与本地/CI 判据执行，不再等待用户逐次授权。review 可按需多轮进行，轮数由风险与 finding 决定，不预设只审一次。
 - **唯一人工边界**：仅当用户本人输入口令/生物验证/通行密钥、MFA、必须本人登录的账号控制台操作，或必须提供只有其持有的新凭据时停下并给出最小步骤；收到结果后继续。SSH、已有认证窗口中的 sudo、SOPS/API/文件/脚本、真实发信、密钥轮换与宿主演练都由 agent 自行完成，不得以「用户侧执行」移交；凭证不得打印进会话、日志或公开仓库。
+- **一任务一 PR、完成即闭环**：每个计划任务/评审切片只开一个目标 `develop` 的 PR；禁止把多个任务攒成 P5–P7 之类的集成大 PR 来“以后统一合并”。PR 一达到本地门、review finding 清零就立即合并并关闭对应事项，不能等批处理；子 agent 的完成标准是 review finding 清零且 PR 已合并后回传，PR 开放后新出现的 finding 由主 agent 负责收口，不得以“PR 已开”或“还在修”作为完成。主 agent 默认留在 `develop` 做调度、PR 评审和合并；分支、worktree 与 PR 操作归交付 agent。
+- **同一切片评审收敛**：review finding 按根因汇总后一轮修完，复审沿用原 reviewer；同一根因第二轮仍不收敛即升级给主 agent 决策或换独立 owner，不得让 reviewer 与实现 agent 在同一切片无限往返。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
-- **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须同批并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
+- **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须按实际冲突范围并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
 - **草稿 PR 触发**：非 AI 代码/配置/测试任务在首个可运行纵切片通过本地门和隐私门后开目标 `develop` 的 draft PR，不等版本号与 AI 记忆；首个可审的 design/接口/脚本契约写进 PR 描述。后续按代码→版本→AI 同批推送，finding 汇总后只跑一次门、只 push 一次；转 ready 前补齐基线同步、顺序与隐私复扫。只读调查、纯 AI 文档、单行修复豁免。develop PR 仍不写成 CI 全绿。
 - 代码变更同步 `gradle/libs.versions.toml` 的 `appVersion`：修复 PATCH+1、功能 MINOR+1、破坏性 MAJOR+1、开发中 `-SNAPSHOT`；全局查硬编码，代码用 `@Value("${info.app.version}")`。
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
