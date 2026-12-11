@@ -41,7 +41,7 @@ cd "$root"
 warm_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 # pin the gate image: an unpinned scanner changes under the repository without
 # a reviewed change, which is the same failure mode CI avoids with its pins.
-promtool_image="prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+promtool_image="prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
 
 all_tree=0
 master=0
