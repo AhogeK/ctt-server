@@ -31,7 +31,8 @@ The development payload carries `POSTGRES_PASSWORD`, `DB_PASSWORD` (the same val
 application), `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`,
 `GRAFANA_ADMIN_PASSWORD`, `RESEND_API_KEY` and `FRP_TOKEN`. The production payload carries
 `DB_PASSWORD` (the `ctt_app` role), `REDIS_PASSWORD`, `JWT_SECRET_KEY`, `OAUTH_TOKEN_ENCRYPTION_KEY`,
-`GRAFANA_ADMIN_PASSWORD` and `RESEND_API_KEY`; it has no `POSTGRES_PASSWORD` because production
+`TOTP_ENCRYPTION_KEY`, `GITHUB_CLIENT_SECRET`, `HCAPTCHA_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD` and
+`RESEND_API_KEY`; it has no `POSTGRES_PASSWORD` because production
 uses the host database, not the Compose container, and no `FRP_TOKEN` because
 the tunnel is host infrastructure shared by every stack on that host and is stored once. The
 production payload also carries `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, the paging bot's
@@ -69,11 +70,11 @@ Dumps contain audit rows and encrypted OAuth/TOTP material. Treat all four
 weekly copies as secret-bearing for their roughly 28-day lifetime; deletion
 happens only after a new copy has been verified and published.
 
-The production stack (`deploy/prod/`) adds three keys the production profile requires and the
-payload does not carry yet: `TOTP_ENCRYPTION_KEY`, `GITHUB_CLIENT_SECRET` and
-`HCAPTCHA_SECRET_KEY`. Until they are added, `ProductionConfigurationGuard` rejects the start and
-names each, which is why the deploy job checks the rendered files before it replaces a colour. Edit
-either payload with `sops deploy/secrets/secrets.enc.yaml` or
+The production stack (`deploy/prod/`) mounts three credentials the production profile requires:
+`TOTP_ENCRYPTION_KEY`, `GITHUB_CLIENT_SECRET` and `HCAPTCHA_SECRET_KEY`. All three are in
+`secrets.prod.enc.yaml`; if a rendered file is missing, `ProductionConfigurationGuard` rejects the
+start and names it, which is why the deploy job checks the rendered files before it replaces a
+colour. Edit either payload with `sops deploy/secrets/secrets.enc.yaml` or
 `sops deploy/secrets/secrets.prod.enc.yaml`.
 
 One constraint remains: the Redis password is **shared by every database on the instance**. Redis
