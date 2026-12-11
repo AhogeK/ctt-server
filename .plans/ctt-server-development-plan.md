@@ -2465,7 +2465,7 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P6.1 ✅ | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | `#108` 已交付新人发布 walkthrough、隧道恢复与六类故障矩阵，并保留告警、备份、密钥轮换章节；`docs/ops-runbook.md` 与 `SECURITY.md` 均已在 master（`origin/master` 核对），仅 README 文档索引与状态账本随本阶段收口 PR 进入 master。 | 低 |
+| P6.1 ✅ | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | `#108` 已交付新人发布 walkthrough、隧道恢复与六类故障矩阵，并保留告警、备份、密钥轮换章节；`docs/ops-runbook.md` 与 `SECURITY.md` 均已在 master（`origin/master` 核对）。仅 README 文档索引随本阶段收口 PR 进入 master；`.plans` 与 `memory-bank` 状态账本属 AI 内容，留在 develop，不进 master。 | 低 |
 | P6.2 ✅ | README 与 `docs/` 索引更新 | README 文档表已含 runbook、pgbackrest、CI、key rotation、email delivery；本次再补 `SECURITY.md`；仓库无 markdown/link checker，相对链接按 PR #108 的逐条解析结果记录。 | 低 |
 | P6.3 ✅ | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 本 PR 以 `0.125.0` 收口 P5–P7 状态行，并同批更新 `progress.md`/`activeContext.md`；P5.1 夜间任务、P5.2 p95 尾部、P7 的缺口保留为 🚧。 | 低 |
 | P6.4 ✅ | 安全与运维文档收口：补 `SECURITY.md`（漏洞上报渠道与响应时限）；`docs/security-architecture.md` 与 `docs/api-governance.md` 已覆盖分层与限流，不再重复写；runbook 见 P6.1 | `#106` 交付 `SECURITY.md`：邮箱私密渠道、响应时限、报告证据与 in-scope targets；runbook 六类故障矩阵见 P6.1；两份既有安全文档未重复扩写。 | 低 |
