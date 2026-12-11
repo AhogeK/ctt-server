@@ -23,6 +23,12 @@
 #                    would test the network, not the change, and its failures
 #                    were the ones that blocked a push for no reason.
 #   build inputs     docker build — Dockerfile, context, Gradle wiring
+#   load/drills      ./scripts/load/tests/load-harness-test.sh and
+#                    ./scripts/drills/verify.sh — deterministic self-tests: no
+#                    k6, no Docker, no host mutation
+#   gate wiring      ./scripts/tests/preflight-scope-test.sh — this classifier
+#                    and the one in CI answer the same question, and the test
+#                    fails when either loses a trigger
 #   --tree           run every step regardless of what the range touches
 #   --base <ref>     compare against this ref instead of origin/develop;
 #                    master-sync branches should use --base origin/master
@@ -41,7 +47,7 @@ cd "$root"
 warm_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 # pin the gate image: an unpinned scanner changes under the repository without
 # a reviewed change, which is the same failure mode CI avoids with its pins.
-promtool_image="prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+promtool_image="prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
 
 all_tree=0
 master=0
@@ -56,7 +62,7 @@ while [ $# -gt 0 ]; do
     --base=*)
       base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -112,12 +118,16 @@ build_changed=0
 boundary_changed=0
 migrations_changed=0
 backup_changed=0
+gate_wiring_changed=0
+load_drills_changed=0
 if [ "$all_tree" -eq 1 ]; then
   code_changed=1
   resolve_changed=1
   build_changed=1
   migrations_changed=1
   backup_changed=1
+  gate_wiring_changed=1
+  load_drills_changed=1
 else
   # Anything the compiler, the formatter or the test suite reads.
   matches '^(src/|gradle/|gradle\.properties$|build\.gradle\.kts$|settings\.gradle\.kts$)' && code_changed=1
@@ -142,6 +152,14 @@ else
   # the tmux-based sudo bridge both need their shell behaviour tested.
   matches '^(deploy/backup/|deploy/observability/docker-compose\.yaml$|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/(pgbackrest|pg-dump-offsite)\.sh$|scripts/remote-sudo\.sh$|scripts/tests/(pgbackrest|pg-dump-offsite|remote-sudo|restore-drill)-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
     backup_changed=1
+  # The scope test is the gate that checks the gates: it reads this script and
+  # the workflow, so editing either — or the test itself — has to run it.
+  matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)' &&
+    gate_wiring_changed=1
+  # The load scenarios and the fault drills need k6, a live stack or Docker;
+  # their self-tests need none of that. A change to either tree can break one,
+  # so both self-tests run for any of the four trees.
+  matches '^(scripts/load/|deploy/load/|scripts/drills/|deploy/drills/)' && load_drills_changed=1
 fi
 
 step=""
@@ -204,6 +222,19 @@ if [ "$boundary_changed" -eq 1 ]; then
 else
   echo ""
   echo "== ci boundary: skipped, the range touches no CI/Jenkins boundary"
+fi
+if [ "$gate_wiring_changed" -eq 1 ]; then
+  run "gate wiring" ./scripts/tests/preflight-scope-test.sh
+else
+  echo ""
+  echo "== gate wiring: skipped, the range touches no gate wiring"
+fi
+if [ "$load_drills_changed" -eq 1 ]; then
+  run "load harness" ./scripts/load/tests/load-harness-test.sh
+  run "fault drills" ./scripts/drills/verify.sh
+else
+  echo ""
+  echo "== load harness and fault drills: skipped, the range touches no load or drill tree"
 fi
 if [ "$migrations_changed" -eq 1 ]; then
   run_parallel "migrations" ./scripts/check-migrations.sh

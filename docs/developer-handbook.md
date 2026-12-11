@@ -916,7 +916,8 @@ class PasswordResetE2ETest {
     void shouldResetPassword_whenValidToken() {
         // Given: User requests reset
         var response = mvc.post().uri("/api/v1/auth/password-reset/request")
-                .body(new PasswordResetRequest("user@example.com"))
+                // Tests run with a blank hCaptcha site key, so no captcha token is required
+                .body(new PasswordResetRequest("user@example.com", null))
                 .exchange();
         assertThat(response).hasStatusOk();
 

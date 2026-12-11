@@ -108,6 +108,8 @@ docker exec ctt-alertmanager amtool alert add --alertmanager.url=http://127.0.0.
 #    group interval after the alert expires (up to five minutes; longer if other groups
 #    are already queueing).
 
+```
+
 If the message does not arrive, check in this order: `docker logs ctt-alertmanager 2>&1 | grep -i telegram`
 (Alertmanager logs the rejection reason and never the token), the two credential files under
 `deploy/secrets/run/` (empty means the SOPS payload has no value yet — add it and re-render), and
@@ -358,6 +360,162 @@ stock `ubuntu-24.04` and `macos-15` runners, but it is manual
 (`workflow_dispatch`) and **has not been run yet**: it is there so a release can
 ask a clean runner the same question, not because it has been heard to pass.
 
+## Release walkthrough for a newcomer
+
+This is one production release in the order it happens, for someone who has not
+run one before. Each step names the result that lets you continue; when a step
+does not produce it, stop there and read the chapter that explains the failure
+instead of pushing on to the next command.
+
+### What must already be true
+
+- The checkout on the deployment host is the ref the deploy job would release.
+  The deploy job chooses it with `RELEASE_REF` (default `master`); do not release
+  from a working tree with uncommitted changes.
+- `deploy/prod/prod.env` names this deployment, and the production secret payload
+  has been rendered (`./deploy/secrets/render.sh --env prod`) by the deploy job or
+  by an operator holding the age identity. A missing value fails the container at
+  startup rather than falling back to a development default.
+- PostgreSQL and Redis run on the host, the database and role match
+  `deploy/prod/stack.env`, and no single-container `ctt-server` or
+  `ctt-server-test` process from the old layout is still holding a production port.
+- `cosign`, `sops` and `age` are installed from this repository with
+  `scripts/install.sh`, and their directory is on `PATH`.
+
+### 1. Verify the digest before touching the host
+
+The Publish workflow prints a digest. A tag is not a release target: it can move,
+so the bytes started would not be the bytes verified.
+
+```bash
+IMAGE=ghcr.io/ahogek/ctt-server@sha256:<digest>
+deploy/verify-image.sh "$IMAGE"
+```
+
+Continue only on exit `0` and the line
+`verify-image: verified ghcr.io/ahogek/ctt-server@sha256:<digest>`. Exit `2`
+means the check could not run (cosign missing, or a tag instead of a digest);
+exit `1` means the signature or the attestation does not match this repository's
+publish workflow. Neither is a warning to look at later.
+
+### 2. Start the edge on a host that has never released
+
+Only on the first release. This seeds the upstream choice and starts the edge;
+it starts no colour, because a colour started outside the release would be an
+unverified build serving traffic.
+
+```bash
+./deploy/prod/up.sh
+```
+
+It prints the edge port it is starting and exits non-zero if one of those older
+single-container deployments still owns a production port.
+
+### 3. Release the idle colour
+
+```bash
+./deploy/prod/release.sh --next --image "$IMAGE"
+```
+
+On a host that has never released, add `--first-release`:
+
+```bash
+./deploy/prod/release.sh --next --first-release --image "$IMAGE"
+```
+
+`--next` picks the colour that is not serving (blue when nothing serves), pulls
+the digest, starts that colour, waits for readiness, switches the edge and holds
+the window. The four numbered steps are the outline of the operation. This is a
+first release, so the target is blue and there is no previous colour:
+
+```text
+[1/4] pulling ghcr.io/ahogek/ctt-server@sha256:<digest>
+[2/4] replacing blue
+[3/4] waiting for blue to be ready
+[4/4] switching and watching for 300s
+  10s: probe_success=1 5xx=0/s p95=0.041s http=200
+  ...
+blue is serving: 300s with <N> p95 samples, no probe failure and no 5xx
+```
+
+The count varies with the traffic in the window; a run that never measures p95
+fails instead of reporting success. A first-release breach has no previous
+colour to return to: the script exits `1`, its last line reports that traffic did
+not return, and the new colour stays at the edge because nothing else is
+running. Treat the release as failed and fix forward; do not assume the old path
+was restored. A later release is different: a breach returns traffic to the
+colour that still runs the previous image, and that colour keeps serving.
+
+### 4. Prove the release from outside
+
+The release script checks the image and the window itself; this is the
+independent read a newcomer can repeat.
+
+```bash
+# The public path through nginx, the tunnel and the edge.
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  https://<public-host>/ctt-server/api/v1/config/public        # 200
+
+# The container runs the digest the verification accepted.
+docker inspect --format '{{.Config.Image}}' ctt-prod-app-<colour>
+
+# Every public probe is back to 1 (wait for the next scrape if it just moved).
+docker exec ctt-prometheus wget -qO- \
+  'http://127.0.0.1:9090/api/v1/query?query=probe_success%7Bjob%3D%22blackbox-public%22%7D'
+```
+
+The third answer is the same series `TunnelDown` reads. Its `for: 2m` delays
+only the pending-to-firing transition: the alert resolves on the first
+evaluation where the expression is false. Re-read the probes instead of waiting
+two minutes, and keep polling after they return to `1`.
+
+### 5. Later releases and a rollback
+
+Every release after the first is the same command without `--first-release`:
+
+```bash
+./deploy/prod/release.sh --next --image "$IMAGE"
+```
+
+A rollback switches traffic back to the colour that is still running the
+previous image; it takes no image and no `--next`, because it goes back rather
+than forward:
+
+```bash
+./deploy/prod/release.sh --rollback
+```
+
+A previous colour exists only after two colours have run. On a host that has
+completed just one release, `--rollback` waits up to 120 seconds for the idle
+colour's rate series, then exits with `<colour> has no rateable metrics in
+Prometheus; the window cannot judge it`. Nothing switches; fix forward instead.
+
+If the older image breaches the window too, the script says so and leaves
+traffic where it is. There is no healthy colour to return to, so the next step
+is a fix forward, not another switch.
+
+### When a step stops you
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| `reference must be digest-pinned` | a tag was passed as `IMAGE` | use the digest the Publish run printed |
+| `cosign is not installed` | verification cannot run at all | `scripts/install.sh --tool cosign`, then re-verify |
+| `verify-image` exits `1` | signature or attestation mismatch | do not deploy; compare the certificate identity and Rekor time with the publish run |
+| `cannot tell which colour serves now: unknown` | this host has no recorded release | add `--first-release` only if the host truly never released |
+| `Prometheus is not answering` | the observation window cannot judge anything | start the observation stack; a release without probes is not a release |
+| `<colour> never became ready` | readiness stayed 503 for three minutes | read the colour's log and readiness body; the serving colour did not move |
+| `returning traffic to <colour>` | a later release breached; traffic is returning to the previous colour | fix the cause before retrying the same digest; the previous image is still serving |
+| `traffic did not return to` | the switch back did not complete: on a later release the previous colour exists but the edge refused the return (reload, admin endpoint, or the request through it); on a first release there is no previous colour to return to | run `./deploy/prod/switch-colour.sh` with no argument to confirm which colour the edge holds now; if it holds the previous colour, verify the public path and retry the release; if it holds the new colour, repair the edge/admin path and return traffic on a later release, or fix forward on a first release |
+| `runs <ref>, not the reference the deploy job verified` | the pulled image does not carry that digest | stop; treat the registry or the verification as suspect |
+| `--rollback does not take --image` | a rollback was given a new target | rerun `--rollback` alone; the previous colour already holds its image |
+| `nothing is serving yet` | a rollback was attempted on a host with no serving colour | release the first colour instead |
+| `<colour> has no rateable metrics in Prometheus; the window cannot judge it` | the rollback target has no running container, often after only one release; the script waits 120 s before giving up | complete a second release before relying on rollback; nothing switched, so fix forward |
+
+Do not start a colour with a bare `docker compose up`, do not pass `--observe`
+with a shorter window than production uses, and do not hand-switch the edge to a
+colour that has not answered readiness. Each of those bypasses a check this
+walkthrough depends on.
+
 ## Edge headers and limits
 
 Two hops sit in front of the application, and each has one job in the header
@@ -429,6 +587,290 @@ tail -n 3 /var/log/nginx/ctt-access.log     # $remote_addr is the real client
 
 Both stacks keep their limits in step, so after changing either one re-run the
 two probes above rather than reading the files.
+
+## Recovering a dropped tunnel
+
+`frps` and `frpc` are host services managed by systemd, not Compose services:
+`frps` runs on the access host, `frpc` on the deployment host. The application
+stack neither starts nor restarts them, and restarting a colour will not repair
+a broken tunnel. The tunnel is also shared host infrastructure, so a change to
+its configuration can affect public endpoints that have nothing to do with this
+application.
+
+```text
+client → nginx :443 (access host) → frps :18080
+       ══ tunnel ══ frpc → Caddy edge 127.0.0.1:18080 (deployment host)
+       → serving colour 127.0.0.1:8090 or :8093
+```
+
+The edge and the tunnel are separate failure domains. A working edge on
+`127.0.0.1:18080` says nothing about the tunnel, and a connected `frpc` says
+nothing about whether the colour behind the edge can answer.
+
+### Read the alert before walking the chain
+
+| What you see | What it means | Where to look first |
+| --- | --- | --- |
+| `TunnelDown` firing; all public probes `0` | the public path is gone end to end | walk outward from the application, below |
+| one `PublicEndpointDown`, other targets answer | that target's DNS, certificate, nginx vhost or service — not necessarily the tunnel | nginx error log and the service behind that target |
+| public requests answer 5xx while local requests answer 200 | the edge reaches the application and the application is failing | readiness, application log, fault matrix |
+| `curl` on the deployment host's `127.0.0.1:18080` answers | the edge and a colour are alive | `frpc`, `frps`, nginx |
+| that same `curl` refuses | the edge or the colour is down | edge container, colour readiness |
+| `frpc` cannot connect or times out | control port or firewall changed, or `frps` is not listening | the access host's listener and both units' `serverAddr`/port |
+| `frps` log reports login failures | token or config mismatch, or a firewall/control-port change | both frp units and the token files |
+
+### Walk outward from the application
+
+Do not start by restarting the tunnel. Each step below is one command that
+proves one hop, so the first failing step is the layer to fix.
+
+1. **The colour.** Read which colour serves, then probe the application port and
+   the management port directly:
+
+   ```bash
+   ./deploy/prod/switch-colour.sh        # "green (edge holds 127.0.0.1:8093)"
+   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8090/ctt-server/api/v1/config/public
+   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8093/ctt-server/api/v1/config/public
+   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/actuator/health/readiness
+   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/actuator/health/readiness
+   ```
+
+   A `200` on the serving application port and on its readiness endpoint means
+   the application is healthy; go outward. Readiness `503` means the
+   application is up but its `db` or `redis` indicator is down, so the tunnel is
+   innocent — use the fault matrix. Connection refused on both application and
+   management ports means the colour is not running; fix that before touching
+   the tunnel.
+
+2. **The edge.** It is the only process on the deployment host that owns
+   `127.0.0.1:18080`:
+
+   ```bash
+   docker ps --filter name=ctt-prod-edge --format '{{.Names}} {{.Status}}'
+   docker logs --tail=50 ctt-prod-edge
+   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/ctt-server/api/v1/config/public
+   curl -sf http://127.0.0.1:2019/config/ >/dev/null && echo edge-admin-ok
+   ```
+
+   `200` locally with the public path down moves the suspicion to `frpc`,
+   `frps` or nginx. `503` means the edge is up and the colour is not. Connection
+   refused means the edge is not listening. If the edge is gone, start it; this
+   is the one command that starts the edge and nothing else:
+
+   ```bash
+   ./deploy/prod/up.sh
+   ./deploy/prod/switch-colour.sh
+   ```
+
+   `up.sh` seeds the upstream choice only when no active link exists and then
+   starts the edge. If the link still points at a colour with no container,
+   switch to a colour that has answered readiness (`./deploy/prod/switch-colour.sh
+   <colour>`) or roll back; do not hand-edit the upstream file.
+
+3. **`frpc` on the deployment host.** It dials `frps`; it does not listen on the
+   application port, so `ss` on this host proves nothing about it.
+
+   ```bash
+   systemctl status frpc --no-pager
+   journalctl -u frpc -n 80 --no-pager
+   systemctl cat frpc | grep -E '^ExecStart'
+   frpc verify -c <config named in ExecStart>
+   ```
+
+   `verify` exits `0` on a parseable config. Restart the unit only after reading
+   why it stopped:
+
+   ```bash
+   sudo systemctl restart frpc
+   systemctl is-active frpc
+   journalctl -u frpc -n 20 --no-pager
+   ```
+
+   A healthy client logs a successful login and one proxy line per forwarded
+   service after the restart. Repeated login failures are a token or config
+   mismatch, not a network problem: both ends must hold the same token value, and
+   each unit's configuration names its own file. Re-render it from the operator
+   machine rather than copying a value onto a host; the procedure and the
+   three invocation forms are in [Deployment Secrets](deployment-secrets.md#frp-token-both-tunnel-ends).
+
+4. **`frps` on the access host.** It owns the public end of the tunnel:
+
+   ```bash
+   systemctl status frps --no-pager
+   journalctl -u frps -n 100 --no-pager
+   ss -lntp | grep -E ':18080\b'
+   systemctl cat frps | grep -E '^ExecStart'
+   frps verify -c <config named in ExecStart>
+   ```
+
+   A missing `18080` listener, or a server log that stops at a login or proxy
+   error, localises the break here. Restart it as root:
+
+   ```bash
+   sudo systemctl restart frps
+   ss -lntp | grep -E ':18080\b'
+   ```
+
+   The client reconnects on its own; if it does not, restart `frpc` once and
+   re-read its log. Do not change `proxyBindAddr`, the control port or the
+   allowed-port list during recovery. Those are global settings shared with
+   other public endpoints; change them as a planned change and re-run the edge
+   probes afterwards.
+
+5. **nginx, TLS and DNS.** Only this hop holds the certificate and the vhost:
+
+   ```bash
+   sudo nginx -t
+   sudo systemctl status nginx --no-pager
+   sudo tail -n 30 /var/log/nginx/ctt-error.log
+   sudo systemctl reload nginx
+   curl -skI --resolve <public-host>:443:127.0.0.1 \
+     https://<public-host>/ctt-server/api/v1/config/public | head -1
+   ```
+
+   Reload only after `nginx -t` passes; it applies the vhost without dropping
+   connections. If the response is a certificate error while the tunnel is
+   otherwise healthy, check the renewal path before the vhost:
+
+   ```bash
+   sudo certbot renew --dry-run
+   ```
+
+   DNS is observed from outside the host: `dig +short <public-host>` must answer
+   the access host's address. A stale address is a DNS change, not a tunnel
+   fault.
+
+6. **The public probe.** The same series the alert reads:
+
+   ```bash
+   docker exec ctt-prometheus wget -qO- \
+     'http://127.0.0.1:9090/api/v1/query?query=probe_success%7Bjob%3D%22blackbox-public%22%7D'
+   ```
+
+   Every target must be `1`. A query that returns no series means the public
+   target list is missing, not healthy. `TunnelDown`'s `for: 2m` delays only its
+   pending-to-firing transition; it resolves on the first false evaluation.
+   Keep polling and re-reading the application path, because one good sample
+   does not prove the path stays up.
+
+### Proving recovery, not just a running process
+
+A restarted unit says it started; the path says whether it works. Finish with:
+
+```bash
+# One request crosses nginx, the tunnel and the edge.
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  https://<public-host>/ctt-server/api/v1/config/public        # 200
+
+# On the access host: the server logged the client and its proxy lines.
+journalctl -u frps -n 30 --no-pager | grep -Ei 'client login|new proxy|start proxy'
+```
+
+Then read the application log for one request (`docker logs --tail=50` on the
+serving colour) and confirm `clientIp` is the real caller rather than a loopback
+address. That proves the header chain survived the restart, which a successful
+TCP connection alone does not. Write down the timeline, which layer failed, the
+commands that proved it, when the path returned, and whether any colour, token
+or config changed.
+
+### What not to do during recovery
+
+- Do not publish `18080` or bypass nginx to test. That removes TLS, the edge
+  rate limit and the trusted-proxy chain, and it turns a repair into a new
+  exposure.
+- Do not restart both frp ends at once unless both configurations changed. You
+  lose the ability to tell which restart fixed anything.
+- Do not put the token in a tracked config, a shell argument or a log line;
+  re-render it with the repository script.
+- Do not assume a 5xx is a tunnel failure. Read the local edge response first;
+  an application dependency that is down produces the same public symptom.
+- Do not swap colours to compensate for a tunnel outage. The colour switch does
+  not restore a broken tunnel, and it removes the evidence you need.
+
+## Six-fault decision matrix
+
+Six faults have a drill contract: the database stops, Redis stops, the
+application is killed, the disk fills, the mail outbox stops draining, and the
+tunnel client disconnects. The matrix is the first-ten-minutes view. Each row
+names the symptom, the check that proves the layer, the action and the result
+that ends the incident; the long procedures are the chapters linked at the end.
+
+The commands address production. The drill scripts in the second table are
+guarded exercises, not production repair commands: five run against an isolated
+local or staging stack, and the `frpc` drill is a real public outage on the host.
+
+| Fault | First signal | Prove the layer before acting | Act | Recovery proof |
+| --- | --- | --- | --- | --- |
+| PostgreSQL stops | readiness `503` with `db` down; requests that need the database fail; readiness probes read `0` | `curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/actuator/health/readiness`; `sudo -u postgres psql -d ctt_server_prod -c 'select 1'`; the PostgreSQL unit's status and log | start PostgreSQL; if it will not start, read its log and free disk before retrying. Do not restart the application first. If the data is damaged, stop writes and use [Backups and restore](#backups-and-restore) | readiness `200` with `db` up; one public request answers; `probe_success` stays `1` for two minutes |
+| Redis stops | readiness `503` with `redis` down; rate-limit or second-factor paths fail; `redis_up{job="redis"}` is `0` | the same readiness endpoint; `redis_up{job="redis"}` in Prometheus; the Redis unit's status and log | start the Redis unit. Never run `FLUSHDB` or `FLUSHALL`: the instance is shared, and database `2` belongs to this service while database `1` belongs to another. A restart can drop rate-limit windows and pending second-factor challenges, which is expected | readiness `200`; `redis_up` is `1`; a login plus second-factor path completes |
+| The application is killed | the serving colour stops; public requests answer `503` or reset briefly; the container is exited or restarting; its readiness port refuses | `./deploy/prod/switch-colour.sh`; `docker ps -a --filter name=ctt-prod-app-`; `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' ctt-prod-app-<colour>`; `docker logs --tail=100` | `restart: unless-stopped` normally brings it back. If it stays down, `docker start` the same container, or release the idle colour and switch. `OOMKilled: true` means find the memory cause instead of restarting in a loop. `kill -9` skips graceful shutdown; sessions are stateless and PostgreSQL is the source of truth | readiness `200`; the local edge answers `200`; `probe_success` is `1`; the log shows a clean start and no repeat kill |
+| The disk fills | `HostDiskSpaceLow` (root above 90%); `No space left on device` in PostgreSQL, the application or Docker; audit writes move to `DROPPED`; a container cannot start | `df -h /`; `df -i /`; `docker system df`; `sudo journalctl --disk-usage`; `sudo du -x -h --max-depth=1 "$(docker info --format '{{.DockerRootDir}}')" \| sort -h` | remove only rebuildable data: stopped containers, unused images, build cache, rotated logs, vacuumed journal. Never delete volumes, `pg_wal` or backups to buy space. If PostgreSQL has stopped, free space first, then start it and verify | `df` back under the threshold; readiness `200`; one write path (audit or mail) succeeds; `probe_success` is `1` |
+| The mail outbox stalls | `MailOutboxStalled` (oldest entry over 300 s, or the gauge is `NaN`); `PENDING` backlog grows; `FAILED` or `CANCELLED` rows accumulate | the two mail gauges in Prometheus (`cttserver_business_mail_pending{status=...}`, `cttserver_business_mail_pending_oldest_seconds`), then: `select status, count(*), min(created_at) from mail_outbox group by status order by status;` and `select id, status, retry_count, max_retries, next_retry_at, last_error from mail_outbox where status in ('PENDING','FAILED') order by created_at limit 10;` | an authentication or permanent provider refusal needs a credential or sender fix; `FAILED` rows retry themselves at `next_retry_at`; `CANCELLED` is terminal and needs a re-enqueue decision, not a status flip in SQL. Do not mass-update rows to force retries; the application resets zombie `SENDING` rows itself | oldest-pending age falls, `PENDING` drains, and one test mail is delivered |
+| `frpc` disconnects | `TunnelDown`; every public probe is `0`; the local edge still answers `200` | [Recovering a dropped tunnel](#recovering-a-dropped-tunnel), steps 1–3: local edge, `systemctl status frpc`, `journalctl -u frpc` | restart `frpc`; repeated login failures mean the token or config differs between the ends, so re-render the token rather than copying it. If `frps` is also down, use step 4 of that chapter. Do not change `frps` global settings during recovery | `frpc` is active, its log shows a login and one proxy line per service, the public request answers `200`, and the probes stay `1` for two minutes |
+
+### Drill contracts
+
+The harness is one entrypoint with one script per fault. Every script is
+independently runnable, but the entrypoint is the supported form because it
+prints the resolved plan and applies the shared guards. None of these drills has
+been executed as part of writing this runbook: a drill counts only when its own
+evidence record exists from a real run on the named target or announced host
+window.
+
+```text
+scripts/drills/run-drill.sh <drill> [--stack local|staging] [--allow-staging]
+  [--app-container NAME] [--evidence-dir DIR] [--timeout SECS]
+  [--confirm | --dry-run]
+scripts/drills/run-drill.sh all --dry-run
+```
+
+The drill keys are `stop-db`, `stop-redis`, `kill-app`, `disk-full`,
+`outbox-stuck` and `frpc-disconnect`. `all` is dry-run and validation only: it
+prints every permitted plan, cannot be combined with `--confirm`, and never
+injects a fault. Run one named drill with `--confirm` for a real execution.
+`--evidence` is accepted as an alias for `--evidence-dir`.
+
+| Drill | Script | Scope and guard | Evidence |
+| --- | --- | --- | --- |
+| stop database | `scripts/drills/stop-db.sh` | local or staging stack; per-stack container allow-list and Compose project label; production project refused | `.omp/acceptance/p5-3/stop-db/<UTC-ISO8601>-<pid>/` |
+| stop Redis | `scripts/drills/stop-redis.sh` | same stack guards; never the shared production instance | `.omp/acceptance/p5-3/stop-redis/<UTC-ISO8601>-<pid>/` |
+| kill the application | `scripts/drills/kill-app.sh` | one named application container from the stack allow-list | `.omp/acceptance/p5-3/kill-app/<UTC-ISO8601>-<pid>/` |
+| fill the disk | `scripts/drills/disk-full.sh` | bounded 32 MiB loopback ext4 image; never the host root filesystem | `.omp/acceptance/p5-3/disk-full/<UTC-ISO8601>-<pid>/` |
+| stall the outbox | `scripts/drills/outbox-stuck.sh` | local or staging with the sandbox SMTP host; no real recipients | `.omp/acceptance/p5-3/outbox-stuck/<UTC-ISO8601>-<pid>/` |
+| disconnect `frpc` | `scripts/drills/frpc-disconnect.sh` | real public outage, not isolated; host-only; requires `--allow-host-tunnel` and `--public-url`; announce a window and run it on the deployment host, never a subagent | `.omp/acceptance/p5-3/frpc-disconnect/<UTC-ISO8601>-<pid>/` |
+
+`frpc-disconnect` is not isolated. It stops the client that carries every public
+endpoint, so it is a real outage: announce a window, run it on the deployment
+host, and treat `--allow-host-tunnel` as the acknowledgement that the outage is
+intentional. `--public-url` names the path used to prove recovery. After the
+client reconnects, confirm `frpc` is active, the public request answers `200`,
+and every public probe is `1`; keep the window open for 300 seconds before
+closing it.
+
+`--dry-run` prints the exact plan, including the commands it would run, and exits
+`0`; real execution requires `--confirm`. Without `--confirm` the script refuses
+and touches nothing. The exit contract is:
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | green, or a dry-run plan |
+| `1` | drill red: a precondition or observation failed |
+| `2` | usage error |
+| `3` | isolation guard refused; nothing was touched |
+| `4` | timeout or interruption |
+| `5` | injection happened but recovery or cleanup did not finish; operator action is required |
+
+`scripts/drills/verify.sh` checks the harness itself; `deploy/drills/drills.conf`
+holds the defaults, and `--evidence-dir` or `CTT_DRILL_EVIDENCE_ROOT` moves the
+evidence root. Each real run writes `evidence.md` and `logs/` under its
+`<drill>` directory. The record names the target stack, the resolved containers,
+the guard results, the before/injection/observation/recovery measurements and
+the verdict. A green dry-run is not a drill result, and a recorded plan is not
+an exercised fault: keep both distinctions when reporting.
+
+The long forms are [Recovering a dropped tunnel](#recovering-a-dropped-tunnel),
+[Deploying a signed image](#deploying-a-signed-image),
+[Backups and restore](#backups-and-restore), and the alert chapters above.
 
 ## Schema changes during a blue-green cutover
 

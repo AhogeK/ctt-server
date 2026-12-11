@@ -23,20 +23,23 @@ secrets:
   # The seven a colour mounts come from the base file — five required plus the
   # two optional overlap files — and already point at `deploy/secrets/run`, the
   # payload `render.sh --env prod` writes on this host, and the same one the
-  # observability stack reads. Only the two the base file never declared are added here.
+  # observability stack reads. Only the three the base file never declared are added here.
   #
-  # Both are required by `ProductionConfigurationGuard` in the prod profile.
+  # All three are required by `ProductionConfigurationGuard` in the prod profile.
   # They join the production payload before the first release; without them the
-  # guard rejects the start and names both.
+  # guard rejects the start and names each.
   totp_encryption_key:
     file: deploy/secrets/run/TOTP_ENCRYPTION_KEY
   github_client_secret:
     file: deploy/secrets/run/GITHUB_CLIENT_SECRET
+  hcaptcha_secret_key:
+    file: deploy/secrets/run/HCAPTCHA_SECRET_KEY
 
-# Deployment facts that are not secrets (OAuth client id, frontend URL, WebAuthn
-# RP, sender address). They live on the host in `deploy/prod/prod.env` —
-# this repository is public and those values name one deployment. The example
-# beside it lists the keys; a missing file fails the start rather than defaulting.
+# Deployment facts that are not secrets (OAuth client id, hCaptcha site key,
+# frontend URL, WebAuthn RP, sender address). They live on the host in
+# `deploy/prod/prod.env` — this repository is public and those values name one
+# deployment. The example beside it lists the keys; a missing file fails the
+# start rather than defaulting.
 x-app-prod-env: &app-prod-env
   SPRING_PROFILES_ACTIVE: prod
   # Host networking: reachable only from this machine, and the edge is the one
@@ -116,6 +119,8 @@ services:
         target: TOTP_ENCRYPTION_KEY
       - source: github_client_secret
         target: GITHUB_CLIENT_SECRET
+      - source: hcaptcha_secret_key
+        target: HCAPTCHA_SECRET_KEY
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/actuator/health/readiness || exit 1"]
 
@@ -152,6 +157,8 @@ services:
         target: TOTP_ENCRYPTION_KEY
       - source: github_client_secret
         target: GITHUB_CLIENT_SECRET
+      - source: hcaptcha_secret_key
+        target: HCAPTCHA_SECRET_KEY
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8082/actuator/health/readiness || exit 1"]
 
