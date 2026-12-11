@@ -1,5 +1,6 @@
 package com.ahogek.cttserver.auth;
 
+import com.ahogek.cttserver.auth.captcha.CaptchaService;
 import com.ahogek.cttserver.auth.dto.ResendVerificationRequest;
 import com.ahogek.cttserver.auth.service.EmailVerificationService;
 import com.ahogek.cttserver.common.ratelimit.RateLimit;
@@ -55,9 +56,12 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class EmailVerificationController {
 
     private final EmailVerificationService verificationService;
+    private final CaptchaService captchaService;
 
-    public EmailVerificationController(EmailVerificationService verificationService) {
+    public EmailVerificationController(
+            EmailVerificationService verificationService, CaptchaService captchaService) {
         this.verificationService = verificationService;
+        this.captchaService = captchaService;
     }
 
     /**
@@ -158,18 +162,21 @@ public class EmailVerificationController {
      *   <li>User must exist with provided email
      *   <li>User status must be PENDING_VERIFICATION (not already verified)
      *   <li>Rate limited: 3 requests per 1 minute per email
+     *   <li>hCaptcha token verified before the email is queued (when configured)
      * </ul>
      *
      * <p>Old valid tokens are revoked before generating new one.
      *
-     * @param request the resend request with email address
+     * @param request the resend request with email address and optional captcha token
      * @return success response
      */
     @Operation(
             summary = "Resend verification email",
             description =
                     "Generates a new verification token and sends email. "
-                            + "Requirements: user exists, status PENDING_VERIFICATION. "
+                            + "Requirements: user exists, status PENDING_VERIFICATION; "
+                            + "the hCaptcha token is verified when configured, and a missing or "
+                            + "invalid token is rejected before any mail is queued. "
                             + "Rate limited: 3 requests/minute per email. Old valid tokens are revoked.")
     @ApiResponses(
             value = {
@@ -204,6 +211,29 @@ public class EmailVerificationController {
                                                                   ],
                                                                   "traceId": "abc-123",
                                                                   "httpStatus": 400,
+                                                                  "timestamp": "2026-04-10T03:23:12Z"
+                                                                }
+                                                                """))),
+                @ApiResponse(
+                        responseCode = "403",
+                        description =
+                                "Captcha verification failed - SECURITY_006: Missing or invalid hCaptcha token",
+                        content =
+                                @Content(
+                                        schema = @Schema(implementation = ErrorResponse.class),
+                                        examples =
+                                                @ExampleObject(
+                                                        name = "captcha-required",
+                                                        summary =
+                                                                "Missing or invalid hCaptcha token",
+                                                        value =
+                                                                """
+                                                                {
+                                                                  "code": "SECURITY_006",
+                                                                  "message": "Captcha token is required",
+                                                                  "details": [],
+                                                                  "traceId": "abc-123",
+                                                                  "httpStatus": 403,
                                                                   "timestamp": "2026-04-10T03:23:12Z"
                                                                 }
                                                                 """))),
@@ -285,6 +315,8 @@ public class EmailVerificationController {
                     @Valid
                     @RequestBody
                     ResendVerificationRequest request) {
+
+        captchaService.verifyCaptcha(request.captchaToken());
 
         EmptyResponse response = verificationService.resendVerificationEmail(request.email());
 
