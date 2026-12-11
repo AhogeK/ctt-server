@@ -18,9 +18,10 @@ import java.util.regex.Pattern;
 /**
  * Rejects a production configuration that would start with development values.
  *
- * <p>Six mistakes are silent without it: the OpenAPI and Swagger endpoints stay exposed, CORS keeps
- * a placeholder origin, GitHub OAuth is advertised without credentials, a secret copied from the
- * repository keeps protecting a real deployment, the management endpoints either share the
+ * <p>Seven mistakes are silent without it: the OpenAPI and Swagger endpoints stay exposed, CORS
+ * keeps a placeholder origin, GitHub OAuth is advertised without credentials, a secret copied from
+ * the repository keeps protecting a real deployment, hCaptcha runs without keys or with the public
+ * test pair so no challenge protects registration, the management endpoints either share the
  * application port or listen beyond loopback, and tracing runs with the export off or with a zero
  * sampling ratio. Every violation is collected and reported in one message, so a single restart
  * lists everything that must be fixed.
@@ -66,6 +67,19 @@ public class ProductionConfigurationGuard implements InitializingBean {
     private static final Set<String> LOOPBACK_ADDRESSES =
             Set.of("127.0.0.1", "localhost", "::1", "[::1]");
 
+    /**
+     * The credentials hCaptcha publishes for tests. They are public values and always available, so
+     * a deployment using them has no meaningful challenge.
+     */
+    private static final Set<String> HCAPTCHA_TEST_KEYS =
+            Set.of(
+                    "10000000-ffff-ffff-ffff-000000000001",
+                    "10000000-ffff-ffff-ffff-000000000002",
+                    "0x0000000000000000000000000000000000000000");
+
+    /** The only verification endpoint production may use: another one can answer success itself. */
+    private static final String HCAPTCHA_VERIFY_URL = "https://api.hcaptcha.com/siteverify";
+
     private final Environment environment;
 
     public ProductionConfigurationGuard(Environment environment) {
@@ -80,7 +94,8 @@ public class ProductionConfigurationGuard implements InitializingBean {
                     "Production configuration rejected:\n - " + String.join("\n - ", violations));
         }
         log.info(
-                "Production configuration accepted: API documentation disabled, CORS and OAuth constrained");
+                "Production configuration accepted: docs off, CORS and OAuth constrained,"
+                        + " hCaptcha keyed");
     }
 
     static List<String> violations(Environment environment) {
@@ -95,6 +110,7 @@ public class ProductionConfigurationGuard implements InitializingBean {
         checkPublicUrl(environment, "ctt.security.oauth.frontend-url", violations);
         checkPublicUrl(environment, "ctt.mail.frontend.base-url", violations);
         checkGithub(environment, violations);
+        checkHcaptcha(environment, violations);
         checkSecret(environment, "ctt.security.jwt.secret-key", 32, violations);
         checkSecret(environment, "ctt.security.oauth.token-encryption-key", 32, violations);
         checkSecret(environment, "spring.datasource.password", 16, violations);
@@ -142,6 +158,41 @@ public class ProductionConfigurationGuard implements InitializingBean {
     private static void checkGithub(Environment environment, List<String> violations) {
         checkText(environment, "ctt.security.oauth.github.client-id", violations);
         checkText(environment, "ctt.security.oauth.github.client-secret", violations);
+    }
+
+    /**
+     * Keeps bot protection switched on.
+     *
+     * <p>A blank pair is the development default and makes {@code CaptchaService} skip
+     * verification; a published test credential is public and always available, which is the same
+     * absence with a configured key. A deployed instance decides whether a challenge protects
+     * registration, login and password reset, so neither state may start. The endpoint is pinned
+     * because a replacement could answer every attempt with success.
+     */
+    private static void checkHcaptcha(Environment environment, List<String> violations) {
+        checkHcaptchaKey(environment, "ctt.security.hcaptcha.site-key", violations);
+        checkHcaptchaKey(environment, "ctt.security.hcaptcha.secret-key", violations);
+        checkHcaptchaVerifyUrl(environment, violations);
+    }
+
+    private static void checkHcaptchaKey(
+            Environment environment, String key, List<String> violations) {
+        checkText(environment, key, violations);
+        String value = environment.getProperty(key);
+        if (value != null && HCAPTCHA_TEST_KEYS.contains(value.trim())) {
+            violations.add("`" + key + "` still carries the published hCaptcha test key");
+        }
+    }
+
+    private static void checkHcaptchaVerifyUrl(Environment environment, List<String> violations) {
+        String value = environment.getProperty("ctt.security.hcaptcha.verify-url");
+        if (value == null || !HCAPTCHA_VERIFY_URL.equals(value.trim())) {
+            violations.add(
+                    "`ctt.security.hcaptcha.verify-url` must be "
+                            + HCAPTCHA_VERIFY_URL
+                            + ", was: "
+                            + value);
+        }
     }
 
     private static void checkText(Environment environment, String key, List<String> violations) {

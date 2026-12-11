@@ -17,6 +17,14 @@ class ProductionConfigurationGuardTest {
     private static final String STRONG_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     private static final String STRONG_DB = "0123456789abcdef0123456789abcdef";
     private static final String GITHUB_SECRET = "0123456789abcdef0123456789abcdef01234567";
+    private static final String HCAPTCHA_SITE_KEY = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    private static final String HCAPTCHA_SECRET_KEY = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static final String HCAPTCHA_VERIFY_URL = "https://api.hcaptcha.com/siteverify";
+    private static final String PUBLIC_HCAPTCHA_SITE_KEY = "10000000-ffff-ffff-ffff-000000000001";
+    private static final String SECOND_PUBLIC_HCAPTCHA_SITE_KEY =
+            "10000000-ffff-ffff-ffff-000000000002";
+    private static final String PUBLIC_HCAPTCHA_SECRET_KEY =
+            "0x0000000000000000000000000000000000000000";
 
     private static MockEnvironment productionEnvironment() {
         MockEnvironment environment = new MockEnvironment();
@@ -28,6 +36,9 @@ class ProductionConfigurationGuardTest {
         environment.setProperty("ctt.mail.frontend.base-url", SITE);
         environment.setProperty("ctt.security.oauth.github.client-id", "Ov23liExampleClientId");
         environment.setProperty("ctt.security.oauth.github.client-secret", GITHUB_SECRET);
+        environment.setProperty("ctt.security.hcaptcha.site-key", HCAPTCHA_SITE_KEY);
+        environment.setProperty("ctt.security.hcaptcha.secret-key", HCAPTCHA_SECRET_KEY);
+        environment.setProperty("ctt.security.hcaptcha.verify-url", HCAPTCHA_VERIFY_URL);
         environment.setProperty("ctt.security.jwt.secret-key", STRONG_JWT);
         environment.setProperty("ctt.security.oauth.token-encryption-key", STRONG_KEY);
         environment.setProperty("spring.datasource.password", STRONG_DB);
@@ -99,6 +110,104 @@ class ProductionConfigurationGuardTest {
 
         assertThat(violations(environment))
                 .anyMatch(it -> it.contains("oauth.github.client-secret"));
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenTheSiteKeyIsMissing() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty("ctt.security.hcaptcha.site-key", "");
+
+        assertThat(violations(environment))
+                .anyMatch(it -> it.contains("hcaptcha.site-key") && it.contains("must be set"));
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenTheSecretKeyIsMissing() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty("ctt.security.hcaptcha.secret-key", "");
+
+        assertThat(violations(environment))
+                .anyMatch(it -> it.contains("hcaptcha.secret-key") && it.contains("must be set"));
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenTheSiteKeyIsAPlaceholder() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty("ctt.security.hcaptcha.site-key", "your-hcaptcha-site-key");
+
+        assertThat(violations(environment))
+                .anyMatch(
+                        it -> it.contains("hcaptcha.site-key") && it.contains("development value"));
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenEitherPublishedTestSiteKeyIsUsed() {
+        for (String siteKey : List.of(PUBLIC_HCAPTCHA_SITE_KEY, SECOND_PUBLIC_HCAPTCHA_SITE_KEY)) {
+            MockEnvironment environment = productionEnvironment();
+            environment.setProperty("ctt.security.hcaptcha.site-key", siteKey);
+            environment.setProperty("ctt.security.hcaptcha.secret-key", PUBLIC_HCAPTCHA_SECRET_KEY);
+
+            assertThat(violations(environment))
+                    .as("site key %s", siteKey)
+                    .anyMatch(
+                            it ->
+                                    it.contains("hcaptcha.site-key")
+                                            && it.contains("published hCaptcha test key"))
+                    .anyMatch(
+                            it ->
+                                    it.contains("hcaptcha.secret-key")
+                                            && it.contains("published hCaptcha test key"));
+        }
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenThePublishedTestKeysCarryAFileNewline() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty("ctt.security.hcaptcha.site-key", PUBLIC_HCAPTCHA_SITE_KEY + "\n");
+        environment.setProperty(
+                "ctt.security.hcaptcha.secret-key", PUBLIC_HCAPTCHA_SECRET_KEY + "\n");
+
+        assertThat(violations(environment))
+                .anyMatch(
+                        it ->
+                                it.contains("hcaptcha.site-key")
+                                        && it.contains("published hCaptcha test key"))
+                .anyMatch(
+                        it ->
+                                it.contains("hcaptcha.secret-key")
+                                        && it.contains("published hCaptcha test key"));
+    }
+
+    @Test
+    void shouldReportBothHcaptchaKeysInOneMessage_whenBothAreWhitespace() {
+        MockEnvironment environment = productionEnvironment();
+        environment.setProperty("ctt.security.hcaptcha.site-key", " ");
+        environment.setProperty("ctt.security.hcaptcha.secret-key", "\t");
+
+        assertThatThrownBy(() -> new ProductionConfigurationGuard(environment).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Production configuration rejected")
+                .hasMessageContaining("hcaptcha.site-key")
+                .hasMessageContaining("hcaptcha.secret-key");
+    }
+
+    @Test
+    void shouldRejectHcaptcha_whenTheVerifyUrlIsNotThePinnedEndpoint() {
+        for (String verifyUrl :
+                List.of(
+                        "",
+                        "http://api.hcaptcha.com/siteverify",
+                        "https://verify.example/hcaptcha")) {
+            MockEnvironment environment = productionEnvironment();
+            environment.setProperty("ctt.security.hcaptcha.verify-url", verifyUrl);
+
+            assertThat(violations(environment))
+                    .as("verify url %s", verifyUrl)
+                    .anyMatch(
+                            it ->
+                                    it.contains("hcaptcha.verify-url")
+                                            && it.contains(HCAPTCHA_VERIFY_URL));
+        }
     }
 
     @Test
