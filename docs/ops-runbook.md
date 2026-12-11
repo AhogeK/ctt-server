@@ -848,6 +848,11 @@ safe host path — local root, passwordless sudo, or the tmux-pane sudo bridge i
 `scripts/remote-sudo.sh` selected with `--remote-sudo-host`/`--remote-sudo-pane`
 — it records `BLOCKED` (exit `6`) and touches nothing. A blocked run is not
 proof of restart recovery.
+
+When the restart policy does act but the container never settles into
+`running`, `kill-app` waits out the recovery timeout and records exit `5`
+without starting the container by hand.
+
 `frpc-disconnect` is not isolated. It stops the client that carries every public
 endpoint, so it is a real outage: announce a window, run it on the deployment
 host, and treat `--allow-host-tunnel` as the acknowledgement that the outage is

@@ -14,7 +14,8 @@
 #     invocation is recorded with its exit, action log and evidence paths,
 #   - a failed stop in stop-db and frpc is still followed by a start,
 #   - stop-db and stop-redis keep wait_http's exit code: a readiness probe
-#     that never reports 503 during the outage is red, never green,
+#     that never reports 503 during the outage is red, never green, and the
+#     final RED names the probe that actually failed,
 #   - kill-app proves the restart policy only with a host-process SIGKILL and
 #     reports BLOCKED (exit 6) when no safe path exists; docker kill, a manual
 #     stop, is never accepted as proof,
@@ -287,7 +288,15 @@ case "$url" in
       code=200
     fi
     ;;
-  *api/v1/config/public*) body='{}'; code=200 ;;
+  *api/v1/config/public*)
+    if [ -f "$STUB_FIXTURE/api-stuck" ] && [ "$dep_down" = 1 ]; then
+      body='{"status":"error"}'
+      code=500
+    else
+      body='{}'
+      code=200
+    fi
+    ;;
   *actuator/prometheus*) body='cttserver_business_mail_pending_oldest_seconds 0.0'; code=200 ;;
   *api/v1/query*)
     case "$query" in
@@ -383,7 +392,11 @@ for pid_file in "$fixture"/*.pid; do
     n=$(cat "$fixture/$name.restarts" 2>/dev/null || echo 0)
     echo $((n + 1)) >"$fixture/$name.restarts"
     echo after >"$fixture/$name.started"
-    echo running >"$fixture/$name.state"
+    if [ -f "$fixture/kill-stays-restarting" ]; then
+      echo restarting >"$fixture/$name.state"
+    else
+      echo running >"$fixture/$name.state"
+    fi
   fi
   exit 0
 done
@@ -527,9 +540,22 @@ if stub_case "positive control stop-redis" 0 scripts/drills/stop-redis.sh \
   fi
 fi
 
+# The final verdict note must name the probe that actually failed; stdout only
+# carries the RED record, so read the evidence.md the drill printed.
+assert_verdict_note() {
+  local name=$1 pattern=$2 dir
+  dir=$(printf '%s\n' "$last_output" | sed -n 's/^evidence: //p' | tail -n 1)
+  if [ -n "$dir" ] && [ -f "$dir/evidence.md" ] && grep -q -- "$pattern" "$dir/evidence.md"; then
+    note "ok: $name verdict names '$pattern'"
+  else
+    bad "$name verdict does not name '$pattern'"
+  fi
+}
+
 # Mutation tests for the verdict: `if ! wait_http; then rc=$?` kept the
-# negated 0 and turned these runs green. Each case keeps readiness or liveness
-# healthy during the outage, so only the preserved exit code makes it red.
+# negated 0 and turned these runs green. Each case keeps one probe healthy
+# during the outage, so only the preserved exit code makes it red, and the
+# final RED must name the probe that actually failed.
 for drill in stop-db stop-redis; do
   fixture_local
   : >"$fixture/readiness-stuck"
@@ -537,11 +563,7 @@ for drill in stop-db stop-redis; do
     env DRILL_READINESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
     --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
     assert_not_green "$drill without a 503"
-    if printf '%s\n' "$last_output" | grep -q 'RED: readiness did not report HTTP 503'; then
-      note "ok: $drill recorded the missing 503"
-    else
-      bad "$drill did not record the missing 503"
-    fi
+    assert_verdict_note "$drill readiness" 'readiness never reported 503 OUT_OF_SERVICE'
   fi
 
   fixture_local
@@ -550,11 +572,16 @@ for drill in stop-db stop-redis; do
     env DRILL_LIVENESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
     --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
     assert_not_green "$drill with a failing liveness"
-    if printf '%s\n' "$last_output" | grep -q 'RED: liveness did not stay HTTP 200'; then
-      note "ok: $drill recorded the failing liveness"
-    else
-      bad "$drill did not record the failing liveness"
-    fi
+    assert_verdict_note "$drill liveness" 'liveness did not stay 200 UP'
+  fi
+
+  fixture_local
+  : >"$fixture/api-stuck"
+  if stub_case "$drill with a failing public endpoint is red" 4 \
+    env DRILL_LIVENESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
+    --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+    assert_not_green "$drill with a failing public endpoint"
+    assert_verdict_note "$drill public endpoint" 'public endpoint did not stay 200'
   fi
 done
 
@@ -720,6 +747,26 @@ if stub_case "host SIGKILL without a restart-policy restart is red" 1 \
     note "ok: kill-app recorded that RestartCount did not increment"
   else
     bad "kill-app did not record the missing restart"
+  fi
+fi
+
+fixture_local
+: >"$fixture/kill-stays-restarting"
+echo 'restarting|137|false' >"$fixture/kill-inspect"
+if stub_case "kill-app is red when the restarted container never settles" 5 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 DRILL_RECOVERY_TIMEOUT=2 \
+  scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_not_green "restarted container never settling"
+  if grep -qx 'docker start ctt-app-blue' "$fixture/actions.log"; then
+    bad "kill-app started the container manually after the restart policy acted"
+  else
+    note "ok: kill-app did not start the container manually after the restart policy acted"
+  fi
+  if printf '%s\n' "$last_output" | grep -q 'did not settle into running'; then
+    note "ok: kill-app recorded that the restarted container never settled"
+  else
+    bad "kill-app did not record the unsettled restart"
   fi
 fi
 
