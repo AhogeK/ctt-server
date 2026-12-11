@@ -73,7 +73,7 @@ class RegistrationAndVerificationIntegrationTest {
     }
 
     private String resendRequestJson(String email) throws Exception {
-        ResendVerificationRequest request = new ResendVerificationRequest(email);
+        ResendVerificationRequest request = new ResendVerificationRequest(email, null);
         return objectMapper.writeValueAsString(request);
     }
 
