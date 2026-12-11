@@ -64,6 +64,7 @@ P5.2 cutover under steady load.
 
 Usage:
   scripts/load/release-under-load.sh blue|green [options] [-- release arguments]
+  The colour is selected before --; a blue or green token after -- is refused.
 
 Options:
   --observe SECONDS     release observation window (default 300, or
@@ -300,6 +301,9 @@ for arg in ${release_args[@]+"${release_args[@]}"}; do
       ;;
     --first-release)
       die_usage 'a first release has no serving colour to load; start the stack first'
+      ;;
+    blue | green)
+      die_usage "the colour is selected before --; '$arg' is not a release argument"
       ;;
   esac
 done

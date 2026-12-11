@@ -342,6 +342,14 @@ assert_status 'the colour must be explicit' 2
 run_cmd env "$script" green -- --first-release
 assert_status 'a first release has no serving colour to load' 2
 
+run_cmd env "$script" green -- blue
+assert_status 'a different colour after -- is a usage error' 2
+assert_contains 'the colour after -- is refused' 'colour is selected before --'
+
+run_cmd env "$script" green -- green
+assert_status 'a repeated colour after -- is a usage error' 2
+assert_contains 'the repeated colour is refused' 'colour is selected before --'
+
 run_cmd env CTT_LOAD_BASE_URL='http://127.0.0.1:18080/ctt-server' "$script" green
 assert_status 'a load target on another stack port is refused' 2
 assert_contains 'the staging edge port is named' '28080'
