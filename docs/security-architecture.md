@@ -602,6 +602,9 @@ This prevents:
 | `POST /api/v1/sync/pull`                  | USER       | 600    | 1 minute        |
 | `POST /api/v1/sync/push`                  | USER       | 120    | 1 minute        |
 
+The legacy `/auth/password-reset/request` and its `/auth/forgot-password` alias both enforce the
+EMAIL and IP limits above.
+
 The table lists the limits that are most often looked up; the codebase carries more. The sync
 limits are per **account**, so one account draining its history (about 106 pages at the
 1000-change page size) never consumes another account's budget.
@@ -1112,9 +1115,14 @@ ctt:
 | `TRUSTED_PROXY_ADDRESSES`    | Behind proxy | empty                   | Exact proxy IPs allowed to supply `X-Forwarded-For` |
 | `GITHUB_CLIENT_ID`           | OAuth      | empty                   | GitHub OAuth app client ID                      |
 | `GITHUB_CLIENT_SECRET`       | OAuth      | empty                   | GitHub OAuth app client secret                  |
-| `HCAPTCHA_SITE_KEY`          | Production | empty                   | hCaptcha site key (blank = captcha disabled)    |
-| `HCAPTCHA_SECRET_KEY`        | Production | empty                   | hCaptcha secret key                             |
+| `HCAPTCHA_SITE_KEY`          | Production | none                    | hCaptcha site key; production rejects blank, placeholders and the public test keys |
+| `HCAPTCHA_SECRET_KEY`        | Production | none                    | hCaptcha secret key; production rejects blank and the public test secret |
 | `FRONTEND_BASE_URL`          | Production | `http://localhost:5173` | Frontend URL for OAuth redirects                |
+
+`ProductionConfigurationGuard` also pins `ctt.security.hcaptcha.verify-url` to
+`https://api.hcaptcha.com/siteverify`; a blank, placeholder or public test key pair, or any other
+verification endpoint, stops a production start. Development, local and test runs may leave the
+keys empty and skip verification.
 
 ---
 
