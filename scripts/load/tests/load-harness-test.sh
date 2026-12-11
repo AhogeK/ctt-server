@@ -531,9 +531,21 @@ for required in \
   'export const options' \
   'slaThresholds'; do
   for script in "$root"/scripts/load/k6/*.js; do
+    case "$script" in
+      */warmup-poll.js) continue ;;
+    esac
     if grep -q -- "$required" "$script"; then pass; else fail_case "scenario source keeps $required" "$script"; fi
   done
 done
+# The warmup pays the cold path before a cutover; gating it on the steady SLA
+# would fail on the very cost it exists to absorb. It fails on request errors
+# only, and the steady window that follows judges latency.
+assert_file_contains 'the warmup fails on failed checks' \
+  "checks: \['rate==1'\]" "$root/scripts/load/k6/warmup-poll.js"
+assert_file_contains 'the warmup fails on HTTP errors' \
+  "http_req_failed: \['rate==0'\]" "$root/scripts/load/k6/warmup-poll.js"
+assert_file_not_contains 'the warmup does not gate the cold burst on the SLA' \
+  'slaThresholds' "$root/scripts/load/k6/warmup-poll.js"
 assert_file_contains 'drain mirrors the plugin replay cursor' 'replayFromChangeId' "$root/scripts/load/k6/drain-106-pages.js"
 assert_file_contains 'drain counts pages' 'drain_pages' "$root/scripts/load/k6/drain-106-pages.js"
 assert_file_contains 'leaderboard uses an arrival-rate executor' 'constant-arrival-rate' "$root/scripts/load/k6/leaderboard-peak.js"

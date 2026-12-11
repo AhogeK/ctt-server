@@ -32,6 +32,18 @@
 # probe job are checked as well, and the pinned stack file is exported to both
 # children so an environment override cannot select local or production.
 #
+# Before the switch the pinned warmup runner pays the new colour's one-time
+# JIT and lazy class-loading cost on the same authenticated path the steady
+# load uses. It is exported to the release as CTT_RELEASE_WARMUP; the release
+# then waits CTT_CUTOVER_WARMUP_SETTLE_S (default 65s, one minute p95 window
+# plus margin) so those cold samples cannot judge the first post-switch
+# sample. CTT_LOAD_API_KEY and CTT_LOAD_DEVICE_ID, already required for the
+# load, are what it warms with.
+#
+# Samples after the release starts but before its switch marker are preparation:
+# they go to warmup.tsv and are not p95-judged. samples.tsv and the p95 gate
+# begin at the edge reload.
+#
 # PASS also requires real window coverage: at least one observation sample and
 # a release that ran for the requested observation window. A final sample is
 # taken after the release returns and judged for breaches, but it is kept in
@@ -83,6 +95,14 @@ Options:
                         cover the baseline, the preparation allowance and the
                         observation window
   -h, --help            this text
+
+Warmup:
+  The pinned warmup runner (scripts/load/warmup-colour.sh, or
+  CTT_CUTOVER_WARMUP) is exported to the release as CTT_RELEASE_WARMUP. After
+  the new colour is ready it warms the authenticated pull path with the same
+  CTT_LOAD_API_KEY/CTT_LOAD_DEVICE_ID the load uses. The release then waits
+  CTT_CUTOVER_WARMUP_SETTLE_S (default 65) so the cold warmup samples leave
+  the one-minute p95 window before the first post-switch sample.
 
 Environment:
   CTT_STACK_FILE must resolve to deploy/staging/stack.env. The stack's
@@ -326,6 +346,9 @@ start_timeout=${CTT_CUTOVER_LOAD_START_TIMEOUT_S:-180}
 stop_timeout=${CTT_CUTOVER_LOAD_STOP_TIMEOUT_S:-15}
 min_rate=${CTT_CUTOVER_MIN_REQUEST_RATE:-0.2}
 prep_allowance=${CTT_CUTOVER_PREP_ALLOWANCE_S:-600}
+warmup_requested=${CTT_CUTOVER_WARMUP:-scripts/load/warmup-colour.sh}
+warmup_timeout=${CTT_CUTOVER_WARMUP_TIMEOUT_S:-120}
+warmup_settle=${CTT_CUTOVER_WARMUP_SETTLE_S:-65}
 load_duration=${duration_arg:-${CTT_LOAD_DURATION:-1h}}
 curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
 release_requested=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
@@ -351,6 +374,9 @@ require_uint 'load stop timeout' "$stop_timeout"
 [ "$stop_timeout" -ge 1 ] || die_usage 'load stop timeout must be at least 1 second'
 require_number 'minimum request rate' "$min_rate"
 require_uint 'preparation allowance' "$prep_allowance"
+require_uint 'warmup timeout' "$warmup_timeout"
+[ "$warmup_timeout" -ge 1 ] || die_usage 'warmup timeout must be at least 1 second'
+require_uint 'warmup settle' "$warmup_settle"
 
 load_is_duration "$load_duration" ||
   die_usage "load duration must be a k6 duration such as 30s, 10m or 1h: $load_duration"
@@ -396,6 +422,10 @@ pin_executable 'release command' "$release_requested" 'deploy/staging/release.sh
 release_cmd=$PINNED
 pin_executable 'load runner' "$runner_requested" 'scripts/load/run.sh'
 load_runner=$PINNED
+# The warmup command is part of the staging contract too: the release is told
+# to run this checkout's runner and nothing outside it.
+pin_executable 'warmup command' "$warmup_requested" 'scripts/load/warmup-colour.sh'
+warmup_cmd=$PINNED
 
 prom_url=${CTT_PROMETHEUS_URL%/}
 [ -n "$prom_url" ] || die_usage 'CTT_PROMETHEUS_URL is empty'
@@ -453,6 +483,10 @@ if [ -n "$k6_bin" ]; then
   k6_bin=$(resolve_executable "$k6_bin") ||
     die_dependency "k6 is required and was not found: $k6_bin"
 fi
+export CTT_RELEASE_WARMUP="$warmup_cmd"
+export CTT_RELEASE_WARMUP_TIMEOUT_S="$warmup_timeout"
+export CTT_RELEASE_WARMUP_SETTLE_S="$warmup_settle"
+export CTT_WARMUP_K6="$k6_bin"
 
 started_utc=$(date -u +%Y%m%dT%H%M%SZ)
 run_id=$(date -u +%Y%m%dT%H%M%SZ)
@@ -483,6 +517,13 @@ stop_file="$out_dir/.sampling-stop"
 if [ -e "$stop_file" ] || [ -L "$stop_file" ]; then
   rm -f "$stop_file" || die_usage "cannot clear the stale sampler stop file: $stop_file"
 fi
+# The release writes this file just before the edge reload. Until it appears,
+# the new colour is still being prepared: warmup samples (including its cold
+# burst) are recorded in warmup.tsv but never judged against the serving p95.
+switch_marker="$out_dir/.switched"
+rm -f "$switch_marker"
+export CTT_RELEASE_SWITCH_MARKER="$switch_marker"
+p95_enforced=1
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$warmup_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$baseline_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$samples_tsv"
@@ -625,11 +666,13 @@ sample_breaches() {
   elif gt "$SAMPLE_FIVE" 0.000001; then
     b="$b,fivexx=$SAMPLE_FIVE"
   fi
-  if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
-    b="$b,p95_unavailable"
-  elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
-    p95_ms=$(seconds_to_ms "$SAMPLE_P95")
-    b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
+  if [ "${p95_enforced:-1}" -eq 1 ]; then
+    if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
+      b="$b,p95_unavailable"
+    elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
+      p95_ms=$(seconds_to_ms "$SAMPLE_P95")
+      b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
+    fi
   fi
   if [ -z "$SAMPLE_RATE" ]; then
     b="$b,request_rate_unavailable"
@@ -678,8 +721,17 @@ observation_loop() {
   while [ ! -f "$stop" ]; do
     elapsed=$(( $(date +%s) - start_epoch ))
     collect_sample
-    sample_breaches
-    sample_row "$samples_tsv" "$elapsed"
+    if [ -e "$switch_marker" ]; then
+      p95_enforced=1
+      sample_breaches
+      sample_row "$samples_tsv" "$elapsed"
+    else
+      # Preparation: the old colour is serving and the new one is being
+      # warmed. Keep the sample for diagnosis, but p95 has no serving meaning.
+      p95_enforced=0
+      sample_breaches
+      sample_row "$warmup_tsv" "$elapsed"
+    fi
     if [ -n "$SAMPLE_BREACHES" ]; then
       record_breaches
     fi
@@ -705,6 +757,10 @@ write_environment() {
     printf 'load_duration=%s\n' "$load_duration"
     printf 'release_command=%s\n' "$release_cmd"
     printf 'release_observe_s=%s\n' "$observe"
+    printf 'release_warmup=%s\n' "$warmup_cmd"
+    printf 'warmup_timeout_s=%s\n' "$warmup_timeout"
+    printf 'warmup_settle_s=%s\n' "$warmup_settle"
+    printf 'warmup_k6=%s\n' "${k6_bin:-k6}"
     printf 'baseline_s=%s\n' "$baseline"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
     printf 'window_elapsed_s=%s\n' "$final_elapsed"
@@ -958,6 +1014,11 @@ stop_sampler
 
 # The release returns after its own window. Take one more sample so a breach
 # in the last seconds is judged instead of falling between two ticks.
+if [ -e "$switch_marker" ]; then
+  p95_enforced=1
+else
+  p95_enforced=0
+fi
 final_elapsed=$(( $(date +%s) - obs_start ))
 collect_sample
 sample_breaches
