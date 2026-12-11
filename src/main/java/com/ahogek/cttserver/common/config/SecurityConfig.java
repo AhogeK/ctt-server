@@ -8,6 +8,9 @@ import com.ahogek.cttserver.auth.infrastructure.security.PublicApiEndpointRegist
 import com.ahogek.cttserver.common.config.properties.SecurityProperties;
 import com.ahogek.cttserver.common.context.UserMdcFilter;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -21,11 +24,14 @@ import org.springframework.security.oauth2.server.resource.web.BearerTokenResolv
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.header.writers.XXssProtectionHeaderWriter;
 import org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter;
 import org.springframework.web.cors.CorsConfigurationSource;
+
+import java.util.function.Supplier;
 
 /**
  * Security configuration with OWASP-compliant headers.
@@ -105,10 +111,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) {
         http.csrf(
                         csrf ->
-                                csrf.csrfTokenRepository(
-                                                CookieCsrfTokenRepository.withHttpOnlyFalse())
-                                        .csrfTokenRequestHandler(
-                                                new CsrfTokenRequestAttributeHandler())
+                                csrf.csrfTokenRepository(csrfTokenRepository())
+                                        .csrfTokenRequestHandler(new EagerCsrfTokenRequestHandler())
                                         .ignoringRequestMatchers(publicApiRegistry.getPublicUrls())
                                         .ignoringRequestMatchers(
                                                 request -> {
@@ -181,6 +185,38 @@ public class SecurityConfig {
                                         .authenticated());
 
         return http.build();
+    }
+
+    /**
+     * Builds the double-submit CSRF cookie a root frontend can read.
+     *
+     * <p>The default repository scopes the cookie to the servlet context path, which would hide it
+     * from JavaScript served at {@code /}. The frontend and the API share one origin, so the cookie
+     * belongs at {@code /}, is explicitly {@code Secure} even behind a TLS-terminating proxy, and
+     * states {@code SameSite=Strict} instead of relying on the browser default.
+     */
+    static CookieCsrfTokenRepository csrfTokenRepository() {
+        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        repository.setCookiePath("/");
+        repository.setCookieCustomizer(cookie -> cookie.secure(true).sameSite("Strict"));
+        return repository;
+    }
+
+    /**
+     * Resolves the deferred CSRF token while handling the request, which is what makes the
+     * repository write the cookie. Without it the token is only created when a request is
+     * validated, so a fresh browser could never obtain the cookie it needs to send.
+     */
+    static final class EagerCsrfTokenRequestHandler extends CsrfTokenRequestAttributeHandler {
+
+        @Override
+        public void handle(
+                HttpServletRequest request,
+                HttpServletResponse response,
+                Supplier<CsrfToken> deferredCsrfToken) {
+            super.handle(request, response, deferredCsrfToken);
+            deferredCsrfToken.get();
+        }
     }
 
     /**
