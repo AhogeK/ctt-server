@@ -23,10 +23,12 @@ on:
 permissions:
   contents: read
 
-# One message per object and event family. A burst — five labels added in a
-# row, two comments in the same minute — keeps the newest run and cancels the
-# rest before they send. The event name is part of the key so that a comment
-# cannot cancel the `closed` message that records a merge.
+# One message per object and event family. `cancel-in-progress` stops an older
+# run that is still queued or in flight, so a burst — five labels added in a row,
+# two comments before the first sends — keeps the newest. A run that has already
+# completed is not cancelled: comments seconds apart after the first message both
+# send. The event name is part of the key so a comment cannot cancel the `closed`
+# message that records a merge.
 concurrency:
   group: "collab-notify-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name }}"
   cancel-in-progress: true

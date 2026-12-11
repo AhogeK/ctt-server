@@ -34,9 +34,10 @@ if [ "$EVENT_NAME" = "issue_comment" ]; then
   esac
 fi
 
-# A fork inherits neither secret. There is no operator to page there, and
-# failing would red every fork event forever, so the gap is reported and the run
-# succeeds.
+# A `pull_request` or review run from a fork inherits neither secret: there is
+# no operator to page in that checkout, and failing would red every fork event
+# forever, so the gap is reported and the run succeeds. Issue and comment events
+# run in the base repository and keep their secrets.
 if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
   echo "Telegram credentials are not configured; no message sent."
   exit 0

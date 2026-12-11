@@ -617,22 +617,29 @@ not produce both messages.
 
 A burst collapses instead of queueing. The `concurrency` group is the
 repository, the issue or pull request number and the event name, with
-`cancel-in-progress: true`: adding five labels sends the fifth, and two comments
-in the same minute send only the newer one. Because the event name is part of
-the key, families do not cancel each other — an `issue_comment` cannot cancel
-the `closed` message that records a merge.
+`cancel-in-progress: true`. Cancellation applies only to a run that is still
+queued or in flight: adding five labels quickly sends the fifth, and two
+comments posted before the first message goes out send only the newer one. A
+run that has already completed is not cancelled, so two comments seconds apart
+after the first delivery both send. The event name keeps families separate — an
+`issue_comment` cannot cancel the `closed` message that records a merge.
 
 Comments written by automation — `github-actions[bot]`, `renovate[bot]` and
 `dependabot[bot]` — are dropped before sending: they report a tool's own
 bookkeeping and are the noisiest event a repository produces. A bot's pull
-request, issue or review is not dropped; the filter is scoped to comments. When
-the secrets are absent (any fork) the script prints one line and exits zero,
-for the same reason the failure notifier does.
+request, issue or review is not dropped; the filter is scoped to comments. A
+`pull_request` or `pull_request_review` run from a fork inherits neither
+secret, so the script prints one line and exits zero there; `issues` and
+`issue_comment` events run in the base repository and still notify.
 
 GitHub documents a default-branch requirement for the `issues` and
 `issue_comment` triggers, as it does for `workflow_run`: until this file exists
 on `master`, issue and comment activity announces nothing. The pull request and
 review triggers use the pull request's own definition.
+
+GitHub also skips `pull_request` workflows while the pull request has a merge
+conflict, so an `opened`, `ready_for_review` or `closed` event in that state
+delivers nothing. Issue, comment and review events are not skipped this way.
 
 GitHub exposes no workflow trigger for Projects v2 changes. Moving a card
 between columns or editing a field therefore notifies nobody; the table above
@@ -645,6 +652,11 @@ review has to produce one of the listed events before it is announced.
 workflow, checks the triggers and concurrency key, runs the notifier against a
 fake `curl`, and proves a title with spaces, a newline and an ampersand arrives
 URL-encoded as one field with no token in the payload or the output.
+
+The test runs from `scripts/preflight.sh` whenever the workflow, script, test or
+this document changes, and the CI `quality` job runs it through the
+`collab_notify` classifier output — including a documentation-only pull request
+that touches this file.
 
 ## Related
 
