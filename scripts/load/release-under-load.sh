@@ -21,6 +21,11 @@
 #                  baseline_ms * CTT_CUTOVER_P95_FACTOR + CTT_CUTOVER_P95_ALLOWANCE_MS)
 #            converted to seconds for the comparison, and every observation
 #            sample must be present and at or below it;
+#            After the switch marker the p95 is measured on slot="$colour"
+#            only; the combined value is kept in combined-p95.tsv as context.
+#            The first unavailable target samples are tolerated for
+#            CTT_CUTOVER_P95_GRACE_S (default 30, two 15s scrapes), then a
+#            missing target p95 is a breach.
 #   traffic  the request rate must stay above CTT_CUTOVER_MIN_REQUEST_RATE so a
 #            silent load cannot make the window look healthy.
 #
@@ -32,11 +37,26 @@
 # probe job are checked as well, and the pinned stack file is exported to both
 # children so an environment override cannot select local or production.
 #
-# PASS also requires real window coverage: at least one observation sample and
-# a release that ran for the requested observation window. A final sample is
-# taken after the release returns and judged for breaches, but it is kept in
-# final-sample.tsv and never counts as window coverage. samples.tsv holds only
-# the samples taken while the window was open.
+# Before the switch the pinned warmup runner pays the new colour's cold path on
+# the same authenticated request and through the same edge the steady load uses.
+# The release temporarily points the edge at the ready target, runs the warmup
+# at the steady cadence, and only succeeds when the measured last-round p95 is
+# under the contract; it then puts the old colour back and waits
+# CTT_CUTOVER_WARMUP_SETTLE_S (default 65s, one minute p95 window plus margin)
+# so the warmup samples cannot judge the first post-switch sample.
+# CTT_LOAD_API_KEY/CTT_LOAD_API_KEY_FILE and CTT_LOAD_DEVICE_ID, already
+# required for the load, are what it warms with.
+#
+# Samples after the release starts but before its switch marker are preparation:
+# they go to warmup.tsv and are not p95-judged. samples.tsv and the p95 gate
+# begin at the edge reload.
+#
+# PASS also requires real window coverage: at least one post-switch sample and
+# a post-switch window from the release's switch marker epoch of at least the
+# requested observation. Preparation, including a long warmup, does not count.
+# A final sample is taken after the release returns and judged for breaches,
+# but it is kept in final-sample.tsv and never counts as window coverage.
+# samples.tsv holds only the samples taken while the window was open.
 #
 # Evidence is written under .omp/acceptance/p5-2/runs/<UTC>/ (or --out-dir):
 # environment.txt, queries.txt, warmup.tsv, baseline.tsv, samples.tsv,
@@ -83,6 +103,15 @@ Options:
                         cover the baseline, the preparation allowance and the
                         observation window
   -h, --help            this text
+
+Warmup:
+  The pinned warmup runner (scripts/load/warmup-colour.sh, or
+  CTT_CUTOVER_WARMUP) is exported to the release as CTT_RELEASE_WARMUP. The
+  release temporarily points the edge at the new colour, warms the
+  authenticated pull at the steady cadence (10 VUs, a pull every 15s), and
+  refuses to cut over unless the measured last-round p95 is under the
+  contract. It then puts the old colour back and waits
+  CTT_CUTOVER_WARMUP_SETTLE_S (default 65) before the real switch.
 
 Environment:
   CTT_STACK_FILE must resolve to deploy/staging/stack.env. The stack's
@@ -322,10 +351,14 @@ sample_interval=${CTT_CUTOVER_SAMPLE_INTERVAL_S:-10}
 factor=${CTT_CUTOVER_P95_FACTOR:-1.5}
 allowance=${CTT_CUTOVER_P95_ALLOWANCE_MS:-50}
 p95_max=${CTT_CUTOVER_P95_MAX_MS:-300}
+p95_grace=${CTT_CUTOVER_P95_GRACE_S:-30}
 start_timeout=${CTT_CUTOVER_LOAD_START_TIMEOUT_S:-180}
 stop_timeout=${CTT_CUTOVER_LOAD_STOP_TIMEOUT_S:-15}
 min_rate=${CTT_CUTOVER_MIN_REQUEST_RATE:-0.2}
 prep_allowance=${CTT_CUTOVER_PREP_ALLOWANCE_S:-600}
+warmup_requested=${CTT_CUTOVER_WARMUP:-scripts/load/warmup-colour.sh}
+warmup_timeout=${CTT_CUTOVER_WARMUP_TIMEOUT_S:-420}
+warmup_settle=${CTT_CUTOVER_WARMUP_SETTLE_S:-65}
 load_duration=${duration_arg:-${CTT_LOAD_DURATION:-1h}}
 curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
 release_requested=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
@@ -351,6 +384,10 @@ require_uint 'load stop timeout' "$stop_timeout"
 [ "$stop_timeout" -ge 1 ] || die_usage 'load stop timeout must be at least 1 second'
 require_number 'minimum request rate' "$min_rate"
 require_uint 'preparation allowance' "$prep_allowance"
+require_uint 'warmup timeout' "$warmup_timeout"
+[ "$warmup_timeout" -ge 1 ] || die_usage 'warmup timeout must be at least 1 second'
+require_uint 'warmup settle' "$warmup_settle"
+require_uint 'p95 grace' "$p95_grace"
 
 load_is_duration "$load_duration" ||
   die_usage "load duration must be a k6 duration such as 30s, 10m or 1h: $load_duration"
@@ -396,6 +433,10 @@ pin_executable 'release command' "$release_requested" 'deploy/staging/release.sh
 release_cmd=$PINNED
 pin_executable 'load runner' "$runner_requested" 'scripts/load/run.sh'
 load_runner=$PINNED
+# The warmup command is part of the staging contract too: the release is told
+# to run this checkout's runner and nothing outside it.
+pin_executable 'warmup command' "$warmup_requested" 'scripts/load/warmup-colour.sh'
+warmup_cmd=$PINNED
 
 prom_url=${CTT_PROMETHEUS_URL%/}
 [ -n "$prom_url" ] || die_usage 'CTT_PROMETHEUS_URL is empty'
@@ -453,6 +494,13 @@ if [ -n "$k6_bin" ]; then
   k6_bin=$(resolve_executable "$k6_bin") ||
     die_dependency "k6 is required and was not found: $k6_bin"
 fi
+export CTT_RELEASE_WARMUP="$warmup_cmd"
+export CTT_RELEASE_WARMUP_TIMEOUT_S="$warmup_timeout"
+export CTT_RELEASE_WARMUP_SETTLE_S="$warmup_settle"
+export CTT_LOAD_WARMUP_MAX_P95_MS="$p95_max"
+export CTT_LOAD_WARMUP_VUS="${CTT_LOAD_VUS:-10}"
+export CTT_LOAD_WARMUP_INTERVAL_S="${CTT_LOAD_POLL_INTERVAL_S:-15}"
+export CTT_WARMUP_K6="$k6_bin"
 
 started_utc=$(date -u +%Y%m%dT%H%M%SZ)
 run_id=$(date -u +%Y%m%dT%H%M%SZ)
@@ -462,11 +510,13 @@ out_dir=$(cd "$out_dir" && pwd -P)
 
 fivexx_query='sum(increase(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green",status=~"5.."}[60s])) or vector(0)'
 p95_query='histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="ctt-server",slot=~"blue|green"}[1m])))'
+p95_query_target="histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job=\"ctt-server\",slot=\"$colour\"}[1m])))"
 rate_query='sum(rate(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green"}[1m]))'
 probe_query="max(probe_success{job=\"$CTT_PROBE_JOB\"})"
 {
   printf 'fivexx=%s\n' "$fivexx_query"
   printf 'p95=%s\n' "$p95_query"
+  printf 'p95_target=%s\n' "$p95_query_target"
   printf 'request_rate=%s\n' "$rate_query"
   printf 'probe=%s\n' "$probe_query"
 } >"$out_dir/queries.txt"
@@ -475,6 +525,7 @@ warmup_tsv="$out_dir/warmup.tsv"
 baseline_tsv="$out_dir/baseline.tsv"
 samples_tsv="$out_dir/samples.tsv"
 final_tsv="$out_dir/final-sample.tsv"
+combined_tsv="$out_dir/combined-p95.tsv"
 breach_file="$out_dir/breach.txt"
 stop_file="$out_dir/.sampling-stop"
 # A reused evidence directory may still hold the previous run's stop file. The
@@ -483,10 +534,18 @@ stop_file="$out_dir/.sampling-stop"
 if [ -e "$stop_file" ] || [ -L "$stop_file" ]; then
   rm -f "$stop_file" || die_usage "cannot clear the stale sampler stop file: $stop_file"
 fi
+# The release writes this file just before the edge reload. Until it appears,
+# the new colour is still being prepared: warmup samples (including its cold
+# burst) are recorded in warmup.tsv but never judged against the serving p95.
+switch_marker="$out_dir/.switched"
+rm -f "$switch_marker"
+export CTT_RELEASE_SWITCH_MARKER="$switch_marker"
+p95_enforced=1
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$warmup_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$baseline_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$samples_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$final_tsv"
+printf 'utc\tcombined_p95_ms\n' >"$combined_tsv"
 : >"$breach_file"
 : >"$out_dir/load.log"
 
@@ -505,6 +564,7 @@ p95_limit_s=''
 p95_limit_ms=''
 baseline_count=0
 final_elapsed=0
+release_elapsed=0
 
 add_reason() {
   [ -n "${1:-}" ] || return 0
@@ -611,11 +671,23 @@ stop_load() {
 
 collect_sample() {
   SAMPLE_FIVE=$(prom_query "$fivexx_query")
-  SAMPLE_P95=$(prom_query "$p95_query")
+  SAMPLE_P95_COMBINED=$(prom_query "$p95_query")
+  SAMPLE_P95_TARGET=$(prom_query "$p95_query_target")
+  if [ -e "$switch_marker" ]; then
+    SAMPLE_P95=$SAMPLE_P95_TARGET
+  else
+    SAMPLE_P95=$SAMPLE_P95_COMBINED
+  fi
   SAMPLE_RATE=$(prom_query "$rate_query")
   SAMPLE_PROBE=$(prom_query "$probe_query")
   SAMPLE_EDGE=$(edge_status)
   if load_is_alive; then SAMPLE_ALIVE=1; else SAMPLE_ALIVE=0; fi
+  combined_ms=''
+  case "$SAMPLE_P95_COMBINED" in
+    '' | NaN) ;;
+    *) combined_ms=$(seconds_to_ms "$SAMPLE_P95_COMBINED") ;;
+  esac
+  printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$combined_ms" >>"$combined_tsv"
 }
 
 sample_breaches() {
@@ -625,11 +697,24 @@ sample_breaches() {
   elif gt "$SAMPLE_FIVE" 0.000001; then
     b="$b,fivexx=$SAMPLE_FIVE"
   fi
-  if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
-    b="$b,p95_unavailable"
-  elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
-    p95_ms=$(seconds_to_ms "$SAMPLE_P95")
-    b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
+  if [ "${p95_enforced:-1}" -eq 1 ]; then
+    if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
+      marker_epoch=0
+      if [ -e "$switch_marker" ]; then
+        marker_epoch=$(cat "$switch_marker" 2>/dev/null || printf '0')
+      fi
+      case "$marker_epoch" in '' | *[!0-9]*) marker_epoch=0 ;; esac
+      # A target rate needs two scrapes after the switch. Tolerate the first
+      # unavailable sample(s), then a missing target p95 is a real breach.
+      if [ "$marker_epoch" -gt 0 ] && [ "$(date +%s)" -le $((marker_epoch + p95_grace)) ]; then
+        :
+      else
+        b="$b,p95_unavailable"
+      fi
+    elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
+      p95_ms=$(seconds_to_ms "$SAMPLE_P95")
+      b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
+    fi
   fi
   if [ -z "$SAMPLE_RATE" ]; then
     b="$b,request_rate_unavailable"
@@ -678,8 +763,18 @@ observation_loop() {
   while [ ! -f "$stop" ]; do
     elapsed=$(( $(date +%s) - start_epoch ))
     collect_sample
-    sample_breaches
-    sample_row "$samples_tsv" "$elapsed"
+    if [ -e "$switch_marker" ]; then
+      p95_enforced=1
+      sample_breaches
+      sample_row "$samples_tsv" "$elapsed"
+    else
+      # Preparation: the edge may still be on the old colour, or temporarily
+      # on the target while it is warmed. Keep the sample for diagnosis, but
+      # p95 has no serving meaning yet.
+      p95_enforced=0
+      sample_breaches
+      sample_row "$warmup_tsv" "$elapsed"
+    fi
     if [ -n "$SAMPLE_BREACHES" ]; then
       record_breaches
     fi
@@ -705,13 +800,20 @@ write_environment() {
     printf 'load_duration=%s\n' "$load_duration"
     printf 'release_command=%s\n' "$release_cmd"
     printf 'release_observe_s=%s\n' "$observe"
+    printf 'release_warmup=%s\n' "$warmup_cmd"
+    printf 'warmup_timeout_s=%s\n' "$warmup_timeout"
+    printf 'warmup_settle_s=%s\n' "$warmup_settle"
+    printf 'warmup_max_p95_ms=%s\n' "${warmup_max_p95:-unmeasured}"
+    printf 'warmup_k6=%s\n' "${k6_bin:-k6}"
     printf 'baseline_s=%s\n' "$baseline"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
     printf 'window_elapsed_s=%s\n' "$final_elapsed"
+    printf 'release_elapsed_s=%s\n' "$release_elapsed"
     printf 'sample_interval_s=%s\n' "$sample_interval"
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
     printf 'p95_max_ms=%s\n' "$p95_max"
+    printf 'p95_grace_s=%s\n' "$p95_grace"
     printf 'request_rate_floor_per_s=%s\n' "$min_rate"
     printf 'load_start_timeout_s=%s\n' "$start_timeout"
     printf 'load_stop_timeout_s=%s\n' "$stop_timeout"
@@ -750,6 +852,7 @@ write_verdict() {
     printf 'colour=%s\n' "$colour"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
     printf 'window_elapsed_s=%s\n' "$final_elapsed"
+    printf 'release_elapsed_s=%s\n' "$release_elapsed"
     printf 'baseline_samples=%s\n' "$baseline_count"
     printf 'baseline_p95_ms=%s\n' "${baseline_p95_ms:-unmeasured}"
     printf 'p95_limit_ms=%s\n' "${p95_limit_ms:-unmeasured}"
@@ -757,6 +860,7 @@ write_verdict() {
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
     printf 'p95_max_ms=%s\n' "$p95_max"
+    printf 'p95_grace_s=%s\n' "$p95_grace"
     printf 'fivexx_rule=sum(increase(http_server_requests_seconds_count{job="ctt-server",slot=~"blue|green",status=~"5.."}[60s])) == 0\n'
     printf 'fivexx_max=%s\n' "$(max_fivexx)"
     printf 'request_rate_floor_per_s=%s\n' "$min_rate"
@@ -941,6 +1045,11 @@ baseline_p95_ms=$(seconds_to_ms "$baseline_p95_s")
 p95_limit_s=$(awk -v b="$baseline_p95_s" -v f="$factor" -v a="$allowance" -v m="$p95_max" \
   'BEGIN { l = b * f + a / 1000; max = m / 1000; if (l > max) l = max; printf "%.6f", l }')
 p95_limit_ms=$(seconds_to_ms "$p95_limit_s")
+# The gate the new colour must meet before the switch is the same
+# baseline-relative limit the observation window judges, not the looser
+# release contract: a warmup p95 that would fail the window must abort.
+warmup_max_p95=$(awk -v v="$p95_limit_ms" 'BEGIN { printf "%d", v }')
+export CTT_LOAD_WARMUP_MAX_P95_MS="$warmup_max_p95"
 
 printf '== baseline p95=%sms (%s samples), limit=%sms; releasing %s for %ss\n' \
   "$baseline_p95_ms" "$baseline_count" "$p95_limit_ms" "$colour" "$observe"
@@ -956,9 +1065,27 @@ sampler_pid=$!
 release_status=${PIPESTATUS[0]}
 stop_sampler
 
-# The release returns after its own window. Take one more sample so a breach
-# in the last seconds is judged instead of falling between two ticks.
-final_elapsed=$(( $(date +%s) - obs_start ))
+# The release returns after its own window. Judge coverage from the switch
+# marker epoch, not from the start of a long preparation phase: a warmup that
+# ran for minutes does not make a truncated post-switch window look complete.
+end_epoch=$(date +%s)
+release_elapsed=$(( end_epoch - obs_start ))
+if [ -e "$switch_marker" ]; then
+  switch_epoch=$(cat "$switch_marker" 2>/dev/null || printf '%s' "$end_epoch")
+  case "$switch_epoch" in '' | *[!0-9]*) switch_epoch=$end_epoch ;; esac
+  final_elapsed=$(( end_epoch - switch_epoch ))
+  [ "$final_elapsed" -ge 0 ] || final_elapsed=0
+else
+  final_elapsed=0
+fi
+
+# Take one more sample so a breach in the last seconds is judged instead of
+# falling between two ticks.
+if [ -e "$switch_marker" ]; then
+  p95_enforced=1
+else
+  p95_enforced=0
+fi
 collect_sample
 sample_breaches
 sample_row "$final_tsv" "$final_elapsed"

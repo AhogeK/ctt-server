@@ -23,6 +23,20 @@
 # probe failure, a 5xx, or a p95 above the 300 ms contract. A rollback command
 # exists because the other colour is still running with the previous image; it
 # is a switch, not a deploy.
+
+# Before the switch, an optional CTT_RELEASE_WARMUP executable warms the new
+# colour's real request path. It is run with CTT_TARGET_COLOUR and
+# CTT_TARGET_URL (the edge URL), must exit 0 within CTT_RELEASE_WARMUP_TIMEOUT_S
+# (default 420; timeout(1) enforces it where available), and is followed by
+# CTT_RELEASE_WARMUP_SETTLE_S (default 65) so the warmup samples leave the
+# one-minute p95 window before the real switch. The edge is temporarily pointed
+# at the ready target for the warmup and returned to the old colour before the
+# settle. A failed warmup tries to return the edge; if that switch-back fails,
+# the edge stays on the target and the release exits with a restore message.
+#
+# A caller that needs to judge the new colour's window can set
+# CTT_RELEASE_SWITCH_MARKER to a path; the release writes the switch epoch
+# there just before the edge reload.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -72,6 +86,10 @@ image=""
 # explicit flag turns that into a first release; guessing it would make a broken
 # edge look like a fresh install.
 first_release=0
+warmup=${CTT_RELEASE_WARMUP:-}
+warmup_timeout=${CTT_RELEASE_WARMUP_TIMEOUT_S:-420}
+warmup_settle=${CTT_RELEASE_WARMUP_SETTLE_S:-65}
+switch_marker=${CTT_RELEASE_SWITCH_MARKER:-}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -140,6 +158,17 @@ elif [ -z "$target" ]; then
 elif [ -n "$current" ] && [ "$target" = "$current" ]; then
   echo "$target is already serving; release the other colour and switch to it" >&2
   exit 2
+fi
+
+if [ "$rollback" -eq 0 ] && [ -n "$warmup" ]; then
+  [ -x "$warmup" ] || { echo "CTT_RELEASE_WARMUP is not executable: $warmup" >&2; exit 2; }
+  case "$warmup_timeout" in
+    '' | *[!0-9]*) echo "CTT_RELEASE_WARMUP_TIMEOUT_S must be a positive integer: $warmup_timeout" >&2; exit 2 ;;
+    *) [ "$warmup_timeout" -ge 1 ] || { echo "CTT_RELEASE_WARMUP_TIMEOUT_S must be at least 1" >&2; exit 2; } ;;
+  esac
+  case "$warmup_settle" in
+    '' | *[!0-9]*) echo "CTT_RELEASE_WARMUP_SETTLE_S must be a non-negative integer: $warmup_settle" >&2; exit 2 ;;
+  esac
 fi
 
 query() {
@@ -223,12 +252,60 @@ if [ "$rollback" -eq 0 ]; then
     assert_image "$target" "$image"
   fi
 
+  port="$(port_of "$target")"
+
+  # The warmup goes through the edge: its X-Forwarded-* headers are part of the
+  # measured filter path, and a direct colour-port request does not load it.
+  # Point the edge at the ready target for this phase, warm it at the steady
+  # cadence, measure the warm p95, then put the old colour back. The real switch
+  # happens after the settle.
+  if [ -n "$warmup" ]; then
+    warmup_url="$edge/ctt-server"
+    echo "[3/4] edge → $target for warmup"
+    if ! "$(dirname "$0")/switch-colour.sh" "$target"; then
+      echo "temporary warmup switch to $target failed; traffic stays on ${current:-the target}" >&2
+      exit 1
+    fi
+    echo "[3/4] warming $target through the edge at $warmup_url"
+    warmup_started=$SECONDS
+    warmup_status=0
+    if command -v timeout >/dev/null 2>&1; then
+      CTT_TARGET_COLOUR="$target" CTT_TARGET_URL="$warmup_url" \
+        timeout "$warmup_timeout" "$warmup" || warmup_status=$?
+    else
+      CTT_TARGET_COLOUR="$target" CTT_TARGET_URL="$warmup_url" "$warmup" || warmup_status=$?
+    fi
+    if [ "$warmup_status" -ne 0 ]; then
+      if [ -n "$current" ]; then
+        if ! "$(dirname "$0")/switch-colour.sh" "$current"; then
+          echo "$target warmup failed and the edge is still on $target; restore $current manually before retrying" >&2
+          exit 1
+        fi
+      fi
+      echo "$target warmup failed (exit $warmup_status); traffic was not cut over" >&2
+      exit 1
+    fi
+    if [ -n "$current" ]; then
+      echo "[3/4] edge → $current after warmup"
+      if ! "$(dirname "$0")/switch-colour.sh" "$current"; then
+        echo "warmup succeeded but the edge is still on $target; restore $current manually before retrying" >&2
+        exit 1
+      fi
+    fi
+    echo "[3/4] $target warm in $((SECONDS - warmup_started))s"
+
+    # The window's p95 is a one-minute rate. Let the warmup samples leave it
+    # before the real switch, or the first post-switch sample would judge the
+    # warmup instead of the warm colour.
+    echo "[3/4] settling ${warmup_settle}s before the cutover switch"
+    sleep "$warmup_settle"
+  fi
+
   # One request through the application port, before waiting on Prometheus. The
   # `http_server_requests` timer is registered by Micrometer on the first
   # recorded request, so a colour that has just started has no series at all —
   # and the edge is still pointing at the other colour, so nothing else will
   # call it. The management port does not count: its endpoints are not timed.
-  port="$(port_of "$target")"
   curl -sf -o /dev/null "http://$app_host:$port/ctt-server/api/v1/config/public" || true
 
 fi
@@ -245,6 +322,10 @@ until [ -n "$(query "$(printf 'count(rate(http_server_requests_seconds_count{job
   fi
   sleep 5
 done
+
+if [ -n "$switch_marker" ]; then
+  date +%s >"$switch_marker"
+fi
 
 echo "[4/4] switching and watching for ${observe}s"
 "$(dirname "$0")/switch-colour.sh" "$target"
