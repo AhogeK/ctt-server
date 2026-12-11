@@ -28,6 +28,10 @@ import java.util.Set;
  * group maps {@code DOWN} or {@code UNKNOWN} to {@code OUT_OF_SERVICE} ("do not send traffic");
  * liveness keeps the default aggregation because it must not depend on the database or Redis.
  *
+ * <p>A failed dependency must also be reported before the probe gives up on the request. The
+ * bounded contributors below keep the database and Redis checks inside that window without changing
+ * the connection pool or Redis client timeouts used by application traffic.
+ *
  * @author AhogeK [ahogek@gmail.com]
  * @since 2026-11-09
  */
@@ -39,6 +43,11 @@ public class HealthProbeConfig {
     @Bean
     static HealthEndpointGroupsPostProcessor readinessStatusPostProcessor() {
         return ReadinessGroupsDecorator::new;
+    }
+
+    @Bean
+    static BoundedHealthContributorPostProcessor boundedHealthContributorPostProcessor() {
+        return new BoundedHealthContributorPostProcessor();
     }
 
     /**
