@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
-# Assert the preflight optimizations are present before enabling them.
+# Assert the preflight optimizations, the staging contract and the load/drill
+# gates before enabling them.
+#
+# The static checks pin the pieces that are easy to delete by accident. The
+# fixture below proves they are wired: a throwaway repository holds the real
+# scripts/preflight.sh and stub gates, so each of the four harness trees is
+# changed once and the expected self-tests must run. A deleted trigger or a
+# deleted gate command therefore leaves an invocation missing and turns this
+# test red — the mutation cases at the end prove that.
 set -euo pipefail
+
+# `git -C` only changes directory: GIT_DIR and its companions are exported by
+# git hooks for the checkout they run in, and they override it. Left in place,
+# the fixture repositories below would be initialized, staged and committed
+# inside the invoking worktree instead of the temporary directory.
+sanitize_git_env() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_NAMESPACE \
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+}
+sanitize_git_env
 cd "$(git rev-parse --show-toplevel)"
 
 fail() { printf 'preflight-scope: FAIL %s\n' "$1" >&2; exit 1; }
@@ -17,6 +35,7 @@ grep -q '^  resolve_changed=1$' scripts/preflight.sh || fail 'all-tree branch do
 if grep -q 'prom/prometheus:latest' scripts/preflight.sh; then
   fail 'promtool gate uses an unpinned image'
 fi
+
 # --- the staging stack contract gate --------------------------------------
 
 grep -q '^staging_contract_changed=0$' scripts/preflight.sh ||
@@ -28,11 +47,64 @@ grep -qF 'deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prome
 grep -qF 'run "staging stack" ./scripts/tests/staging-stack-test.sh' scripts/preflight.sh ||
   fail 'the staging-stack test is not part of preflight'
 
-# The fixture proves the trigger and the gate are wired, not just present: a
-# throwaway repository holds the real scripts/preflight.sh and stub gates, and
-# each case changes one path whose value the staging contract covers.
+# --- the load/drill gates -------------------------------------------------
+
+grep -q '^gate_wiring_changed=0$' scripts/preflight.sh || fail 'gate-wiring flag is not initialised'
+grep -q '^  gate_wiring_changed=1$' scripts/preflight.sh || fail 'all-tree branch does not enable the gate-wiring test'
+grep -q '^load_drills_changed=0$' scripts/preflight.sh || fail 'load/drill flag is not initialised'
+grep -q '^  load_drills_changed=1$' scripts/preflight.sh || fail 'all-tree branch does not enable the load/drill gates'
+grep -qF "matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)'" scripts/preflight.sh ||
+  fail 'the gate-wiring scope does not cover the preflight, its test and the workflow'
+grep -qF "matches '^(scripts/load/|deploy/load/|scripts/drills/|deploy/drills/)' && load_drills_changed=1" scripts/preflight.sh ||
+  fail 'the load/drill classifier is missing or narrower than the four trees'
+grep -qF 'run "gate wiring" ./scripts/tests/preflight-scope-test.sh' scripts/preflight.sh ||
+  fail 'the gate-wiring test is not part of preflight'
+grep -qF 'run "load harness" ./scripts/load/tests/load-harness-test.sh' scripts/preflight.sh ||
+  fail 'the load-harness self-test is not part of preflight'
+grep -qF 'run "fault drills" ./scripts/drills/verify.sh' scripts/preflight.sh ||
+  fail 'the fault-drill self-test is not part of preflight'
+
+# The workflow and the local gate classify the same trees; every assertion
+# here has a mutation below that proves deleting the line is noticed.
+check_ci() {
+  ruby -ryaml - "$1" <<'RUBY'
+jobs = YAML.load_file(ARGV.fetch(0)).fetch("jobs")
+changes = jobs.fetch("changes")
+outputs = changes.fetch("outputs")
+abort("changes.outputs.load_drills is not published") unless outputs.fetch("load_drills", "").include?("steps.classify.outputs.load_drills")
+abort("changes.outputs.code was removed") unless outputs.key?("code")
+abort("changes.outputs.migrations was removed") unless outputs.key?("migrations")
+
+classifier = changes.fetch("steps").find { |step| step["id"] == "classify" }
+abort("the classifier step is missing") unless classifier
+script = classifier.fetch("run").to_s
+%w[scripts/load/* deploy/load/* scripts/drills/* deploy/drills/*].each do |pattern|
+  abort("the classifier does not match #{pattern}") unless script.include?(pattern)
+end
+abort("a push does not enable the load/drill gates") unless script.include?("load_drills=true")
+abort("the classifier does not publish load_drills") unless script.include?("load_drills=$load_drills")
+
+steps = jobs.fetch("quality").fetch("steps")
+{
+  "./scripts/load/tests/load-harness-test.sh" => "load harness",
+  "./scripts/drills/verify.sh" => "fault drills",
+}.each do |command, label|
+  step = steps.find { |candidate| candidate["run"].to_s.strip == command }
+  abort("the #{label} self-test is not a CI step") unless step
+  guard = step["if"].to_s
+  abort("the #{label} self-test is not scoped by the classifier") unless guard.include?("needs.changes.outputs.load_drills == 'true'")
+  abort("the #{label} self-test does not require the code gate") unless guard.include?("needs.changes.outputs.code == 'true'")
+end
+RUBY
+}
+
+check_ci .github/workflows/ci.yml || fail 'the CI wiring does not match the local gate'
+
+# --- behavioural proof the wiring runs -----------------------------------
+
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/preflight-scope.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT
+case_no=0
 
 stub() {
   mkdir -p "$(dirname "$1")"
@@ -44,24 +116,39 @@ STUB
   chmod +x "$1"
 }
 
+# Builds a repository whose only change is one untracked probe file, then runs
+# the given preflight against it. Every gate it may call is a stub, so the log
+# is the complete set of steps that ran.
 probe_run() {
   local source=$1 probe=$2 repo log out
-  repo="$fixture/repo"
-  log="$fixture/invocations"
-  out="$fixture/output"
+  sanitize_git_env
+  case_no=$((case_no + 1))
+  repo="$fixture/repo-$case_no"
+  log="$fixture/invocations-$case_no"
+  out="$fixture/output-$case_no"
   : >"$log"
-  rm -rf "$repo"
   mkdir -p "$repo"
   git -C "$repo" init -q
+  [ "$(git -C "$repo" rev-parse --absolute-git-dir)" = "$(cd "$repo" && pwd -P)/.git" ] ||
+    fail "$repo is not the repository the fixture writes to"
   git -C "$repo" config user.email preflight-scope@example.invalid
   git -C "$repo" config user.name 'preflight scope test'
   git -C "$repo" config commit.gpgsign false
-  mkdir -p "$repo/scripts/tests"
+  mkdir -p "$repo/scripts"
   cp "$source" "$repo/scripts/preflight.sh"
   chmod +x "$repo/scripts/preflight.sh"
   stub "$repo/scripts/check-deployment-facts.sh"
   stub "$repo/scripts/tests/check-deployment-facts-test.sh"
+  stub "$repo/scripts/tests/preflight-scope-test.sh"
   stub "$repo/scripts/tests/staging-stack-test.sh"
+  stub "$repo/scripts/load/tests/load-harness-test.sh"
+  stub "$repo/scripts/drills/verify.sh"
+  # A probe under .github/workflows also satisfies the existing boundary and
+  # migration scopes; stub those so the case observes only the gate wiring.
+  stub "$repo/scripts/tests/ci-workflow-boundary-test.sh"
+  stub "$repo/scripts/check-migrations.sh"
+  stub "$repo/scripts/tests/check-migrations-test.sh"
+  stub "$repo/scripts/migration-coexistence-drill.sh"
   stub "$repo/gradlew"
   git -C "$repo" add -A
   git -C "$repo" commit -qm 'fixture base'
@@ -73,6 +160,41 @@ probe_run() {
   last_out=$out
 }
 
+both_ran() {
+  grep -qx 'load-harness-test.sh' "$1" && grep -qx 'verify.sh' "$1"
+}
+
+expect_both() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  if ! both_ran "$last_log"; then
+    fail "$3: the load harness and fault-drill self-tests did not both run"
+  fi
+}
+
+expect_neither() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  if grep -qx 'load-harness-test.sh' "$last_log" || grep -qx 'verify.sh' "$last_log"; then
+    fail "$3: the load harness or fault-drill self-test ran"
+  fi
+}
+
+expect_both scripts/preflight.sh 'scripts/load/probe.txt' 'a scripts/load change'
+expect_both scripts/preflight.sh 'deploy/load/probe.txt' 'a deploy/load change'
+expect_both scripts/preflight.sh 'scripts/drills/probe.txt' 'a scripts/drills change'
+expect_both scripts/preflight.sh 'deploy/drills/probe.txt' 'a deploy/drills change'
+probe_run scripts/preflight.sh '.github/workflows/ci.yml'
+[ "$last_status" -eq 0 ] || fail "a workflow change broke preflight: $last_status"
+grep -qx 'preflight-scope-test.sh' "$last_log" ||
+  fail 'a workflow change did not run the gate-wiring test'
+expect_neither scripts/preflight.sh 'docs/probe.md' 'a documentation change'
+expect_neither scripts/preflight.sh 'scripts/loading/probe.txt' 'a path that only shares the prefix'
+
+# The staging contract gate: the trigger and the gate are wired for every path
+# the stack contract covers, and silent for the paths it does not.
 expect_staging() {
   probe_run "$1" "$2"
   [ "$last_status" -eq 0 ] ||
@@ -101,17 +223,68 @@ expect_staging scripts/preflight.sh '.gitignore' 'the secret ignore list'
 expect_no_staging scripts/preflight.sh 'docs/probe.md' 'a documentation change'
 expect_no_staging scripts/preflight.sh 'deploy/staging-other/probe.txt' 'a path that only shares the prefix'
 
-# The positive cases above turn red when the trigger or the gate disappears;
-# these runs prove the mutation really disables the gate, so a case cannot pass
-# because the probe itself stopped matching.
-mutated_trigger="$fixture/preflight-no-staging-trigger.sh"
-sed 's/staging_contract_changed=1/staging_contract_changed=0/' scripts/preflight.sh >"$mutated_trigger"
-chmod +x "$mutated_trigger"
-expect_no_staging "$mutated_trigger" 'deploy/staging/stack.env' 'a deleted staging trigger'
+mutated_staging_trigger="$fixture/preflight-no-staging-trigger.sh"
+sed 's/staging_contract_changed=1/staging_contract_changed=0/' scripts/preflight.sh >"$mutated_staging_trigger"
+chmod +x "$mutated_staging_trigger"
+expect_no_staging "$mutated_staging_trigger" 'deploy/staging/stack.env' 'a deleted staging trigger'
 
-mutated_gate="$fixture/preflight-no-staging-gate.sh"
-sed 's#run "staging stack" ./scripts/tests/staging-stack-test.sh#: #' scripts/preflight.sh >"$mutated_gate"
+mutated_staging_gate="$fixture/preflight-no-staging-gate.sh"
+sed 's#run "staging stack" ./scripts/tests/staging-stack-test.sh#: #' scripts/preflight.sh >"$mutated_staging_gate"
+chmod +x "$mutated_staging_gate"
+expect_no_staging "$mutated_staging_gate" 'deploy/staging/stack.env' 'a deleted staging gate'
+
+# The positive cases above are what turns red when a trigger or a gate is
+# removed. This run records that the mutation really disables the gate, so the
+# case cannot pass because the probe itself stopped matching.
+mutated_trigger="$fixture/preflight-no-trigger.sh"
+grep -v 'load_drills_changed=1' scripts/preflight.sh >"$mutated_trigger"
+chmod +x "$mutated_trigger"
+expect_neither "$mutated_trigger" 'scripts/load/probe.txt' 'a deleted load/drill trigger'
+
+mutated_gate="$fixture/preflight-no-drills.sh"
+grep -v 'run "fault drills"' scripts/preflight.sh >"$mutated_gate"
 chmod +x "$mutated_gate"
-expect_no_staging "$mutated_gate" 'deploy/staging/stack.env' 'a deleted staging gate'
+probe_run "$mutated_gate" 'scripts/drills/probe.txt'
+[ "$last_status" -eq 0 ] || fail "a deleted fault-drill command broke preflight: $last_status"
+if grep -qx 'verify.sh' "$last_log"; then
+  fail 'a deleted fault-drill command still ran the fault drills'
+fi
+grep -qx 'load-harness-test.sh' "$last_log" ||
+  fail 'deleting the fault-drill command also stopped the load harness'
+
+# The CI mutations: the same checker must reject a workflow that lost the
+# output or the step, or it would pass on a tree where CI runs nothing.
+mutated_ci="$fixture/ci-no-output.yml"
+grep -vF 'load_drills: ${{ steps.classify.outputs.load_drills }}' .github/workflows/ci.yml >"$mutated_ci"
+if check_ci "$mutated_ci" 2>/dev/null; then
+  fail 'a deleted CI output still passed the wiring check'
+fi
+
+mutated_step="$fixture/ci-no-drills-step.yml"
+grep -vF 'run: ./scripts/drills/verify.sh' .github/workflows/ci.yml >"$mutated_step"
+if check_ci "$mutated_step" 2>/dev/null; then
+  fail 'a deleted CI gate step still passed the wiring check'
+fi
+
+# A git hook exports its repository's environment for the checkout it judges.
+# `git -C` does not undo that, so the sanitizer must: with every variable that
+# can redirect git at this worktree set, a probe still has to leave it intact.
+invoking_git_dir=$(git rev-parse --absolute-git-dir)
+invoking_common_dir=$(git rev-parse --git-common-dir)
+head_before=$(git rev-parse HEAD)
+status_before=$(git status --porcelain)
+export GIT_DIR="$invoking_git_dir" \
+  GIT_WORK_TREE="$PWD" \
+  GIT_INDEX_FILE="$invoking_git_dir/index" \
+  GIT_COMMON_DIR="$invoking_common_dir" \
+  GIT_NAMESPACE=scope-regression \
+  GIT_OBJECT_DIRECTORY="$invoking_common_dir/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$invoking_common_dir/objects"
+expect_both scripts/preflight.sh 'scripts/load/probe.txt' 'an exported repository environment'
+sanitize_git_env
+[ "$(git rev-parse HEAD)" = "$head_before" ] ||
+  fail 'the fixture committed into the invoking worktree'
+[ "$(git status --porcelain)" = "$status_before" ] ||
+  fail 'the fixture changed the invoking worktree'
 
 printf 'preflight-scope: PASS\n'

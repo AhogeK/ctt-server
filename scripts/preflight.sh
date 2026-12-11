@@ -26,6 +26,12 @@
 #   stack contract   ./scripts/tests/staging-stack-test.sh — deterministic
 #                    check that staging, local and production keep disjoint
 #                    ports, projects, databases and secret paths
+#   load/drills      ./scripts/load/tests/load-harness-test.sh and
+#                    ./scripts/drills/verify.sh — deterministic self-tests: no
+#                    k6, no Docker, no host mutation
+#   gate wiring      ./scripts/tests/preflight-scope-test.sh — this classifier
+#                    and the one in CI answer the same question, and the test
+#                    fails when either loses a trigger
 #   --tree           run every step regardless of what the range touches
 #   --base <ref>     compare against this ref instead of origin/develop;
 #                    master-sync branches should use --base origin/master
@@ -59,7 +65,7 @@ while [ $# -gt 0 ]; do
     --base=*)
       base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -116,6 +122,8 @@ boundary_changed=0
 migrations_changed=0
 backup_changed=0
 staging_contract_changed=0
+gate_wiring_changed=0
+load_drills_changed=0
 if [ "$all_tree" -eq 1 ]; then
   code_changed=1
   resolve_changed=1
@@ -123,6 +131,8 @@ if [ "$all_tree" -eq 1 ]; then
   migrations_changed=1
   backup_changed=1
   staging_contract_changed=1
+  gate_wiring_changed=1
+  load_drills_changed=1
 else
   # Anything the compiler, the formatter or the test suite reads.
   matches '^(src/|gradle/|gradle\.properties$|build\.gradle\.kts$|settings\.gradle\.kts$)' && code_changed=1
@@ -154,6 +164,14 @@ else
   # run the static contract.
   matches '^(deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prometheus\.yml|up\.sh)$|(deploy/.*/)?docker-compose.*\.ya?ml$|\.gitignore$|scripts/tests/staging-stack-test\.sh$)' &&
     staging_contract_changed=1
+  # The scope test is the gate that checks the gates: it reads this script and
+  # the workflow, so editing either — or the test itself — has to run it.
+  matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)' &&
+    gate_wiring_changed=1
+  # The load scenarios and the fault drills need k6, a live stack or Docker;
+  # their self-tests need none of that. A change to either tree can break one,
+  # so both self-tests run for any of the four trees.
+  matches '^(scripts/load/|deploy/load/|scripts/drills/|deploy/drills/)' && load_drills_changed=1
 fi
 
 step=""
@@ -222,6 +240,19 @@ if [ "$boundary_changed" -eq 1 ]; then
 else
   echo ""
   echo "== ci boundary: skipped, the range touches no CI/Jenkins boundary"
+fi
+if [ "$gate_wiring_changed" -eq 1 ]; then
+  run "gate wiring" ./scripts/tests/preflight-scope-test.sh
+else
+  echo ""
+  echo "== gate wiring: skipped, the range touches no gate wiring"
+fi
+if [ "$load_drills_changed" -eq 1 ]; then
+  run "load harness" ./scripts/load/tests/load-harness-test.sh
+  run "fault drills" ./scripts/drills/verify.sh
+else
+  echo ""
+  echo "== load harness and fault drills: skipped, the range touches no load or drill tree"
 fi
 if [ "$migrations_changed" -eq 1 ]; then
   run_parallel "migrations" ./scripts/check-migrations.sh

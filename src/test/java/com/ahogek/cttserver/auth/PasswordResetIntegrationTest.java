@@ -93,7 +93,7 @@ class PasswordResetIntegrationTest {
     }
 
     private String passwordResetRequestJson(String email) throws Exception {
-        PasswordResetRequest request = new PasswordResetRequest(email);
+        PasswordResetRequest request = new PasswordResetRequest(email, null);
         return objectMapper.writeValueAsString(request);
     }
 
