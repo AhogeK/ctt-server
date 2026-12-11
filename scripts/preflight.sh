@@ -23,6 +23,9 @@
 #                    would test the network, not the change, and its failures
 #                    were the ones that blocked a push for no reason.
 #   build inputs     docker build — Dockerfile, context, Gradle wiring
+#   stack contract   ./scripts/tests/staging-stack-test.sh — deterministic
+#                    check that staging, local and production keep disjoint
+#                    ports, projects, databases and secret paths
 #   load/drills      ./scripts/load/tests/load-harness-test.sh and
 #                    ./scripts/drills/verify.sh — deterministic self-tests: no
 #                    k6, no Docker, no host mutation
@@ -62,7 +65,7 @@ while [ $# -gt 0 ]; do
     --base=*)
       base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -118,6 +121,7 @@ build_changed=0
 boundary_changed=0
 migrations_changed=0
 backup_changed=0
+staging_contract_changed=0
 gate_wiring_changed=0
 load_drills_changed=0
 if [ "$all_tree" -eq 1 ]; then
@@ -126,6 +130,7 @@ if [ "$all_tree" -eq 1 ]; then
   build_changed=1
   migrations_changed=1
   backup_changed=1
+  staging_contract_changed=1
   gate_wiring_changed=1
   load_drills_changed=1
 else
@@ -152,6 +157,13 @@ else
   # the tmux-based sudo bridge both need their shell behaviour tested.
   matches '^(deploy/backup/|deploy/observability/docker-compose\.yaml$|deploy/secrets/pgbackrest-cipher\.sh$|scripts/lib/(pgbackrest|pg-dump-offsite)\.sh$|scripts/remote-sudo\.sh$|scripts/tests/(pgbackrest|pg-dump-offsite|remote-sudo|restore-drill)-test\.sh$|deploy/observability/prometheus/rules/(alerts\.yml|tests/alerts_test\.yml)$)' &&
     backup_changed=1
+  # The staging stack runs beside the local stack on one host. A port, project,
+  # database, scrape target or secret path that drifts breaks a rehearsal rather
+  # than a test, so every stack file, the staging Prometheus config and release
+  # entry point, the ignore list secrets render through and any Compose change
+  # run the static contract.
+  matches '^(deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prometheus\.yml|up\.sh)$|(deploy/.*/)?docker-compose.*\.ya?ml$|\.gitignore$|scripts/tests/staging-stack-test\.sh$)' &&
+    staging_contract_changed=1
   # The scope test is the gate that checks the gates: it reads this script and
   # the workflow, so editing either — or the test itself — has to run it.
   matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)' &&
@@ -216,6 +228,12 @@ fi
 
 run "deployment facts" ./scripts/check-deployment-facts.sh --base "$base"
 run "deployment facts test" ./scripts/tests/check-deployment-facts-test.sh
+if [ "$staging_contract_changed" -eq 1 ]; then
+  run "staging stack" ./scripts/tests/staging-stack-test.sh
+else
+  echo ""
+  echo "== staging stack: skipped, the range touches no stack or Compose contract"
+fi
 run "format" ./gradlew -q spotlessCheck
 if [ "$boundary_changed" -eq 1 ]; then
   run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh

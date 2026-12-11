@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assert the preflight optimizations and the load/drill gates before enabling
-# them.
+# Assert the preflight optimizations, the staging contract and the load/drill
+# gates before enabling them.
 #
 # The static checks pin the pieces that are easy to delete by accident. The
 # fixture below proves they are wired: a throwaway repository holds the real
@@ -35,6 +35,17 @@ grep -q '^  resolve_changed=1$' scripts/preflight.sh || fail 'all-tree branch do
 if grep -q 'prom/prometheus:latest' scripts/preflight.sh; then
   fail 'promtool gate uses an unpinned image'
 fi
+
+# --- the staging stack contract gate --------------------------------------
+
+grep -q '^staging_contract_changed=0$' scripts/preflight.sh ||
+  fail 'the staging-stack flag is not initialised'
+grep -q '^  staging_contract_changed=1$' scripts/preflight.sh ||
+  fail 'the all-tree branch does not enable the staging-stack test'
+grep -qF 'deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prometheus\.yml|up\.sh)$|(deploy/.*/)?docker-compose.*\.ya?ml$|\.gitignore$|scripts/tests/staging-stack-test\.sh$' scripts/preflight.sh ||
+  fail 'the staging stack classifier is missing'
+grep -qF 'run "staging stack" ./scripts/tests/staging-stack-test.sh' scripts/preflight.sh ||
+  fail 'the staging-stack test is not part of preflight'
 
 # --- the load/drill gates -------------------------------------------------
 
@@ -129,6 +140,7 @@ probe_run() {
   stub "$repo/scripts/check-deployment-facts.sh"
   stub "$repo/scripts/tests/check-deployment-facts-test.sh"
   stub "$repo/scripts/tests/preflight-scope-test.sh"
+  stub "$repo/scripts/tests/staging-stack-test.sh"
   stub "$repo/scripts/load/tests/load-harness-test.sh"
   stub "$repo/scripts/drills/verify.sh"
   # A probe under .github/workflows also satisfies the existing boundary and
@@ -180,6 +192,46 @@ grep -qx 'preflight-scope-test.sh' "$last_log" ||
   fail 'a workflow change did not run the gate-wiring test'
 expect_neither scripts/preflight.sh 'docs/probe.md' 'a documentation change'
 expect_neither scripts/preflight.sh 'scripts/loading/probe.txt' 'a path that only shares the prefix'
+
+# The staging contract gate: the trigger and the gate are wired for every path
+# the stack contract covers, and silent for the paths it does not.
+expect_staging() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  grep -qx 'staging-stack-test.sh' "$last_log" ||
+    fail "$3: the staging-stack test did not run"
+}
+
+expect_no_staging() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  if grep -qx 'staging-stack-test.sh' "$last_log"; then
+    fail "$3: the staging-stack test ran"
+  fi
+}
+
+expect_staging scripts/preflight.sh 'deploy/staging/stack.env' 'a staging stack change'
+expect_staging scripts/preflight.sh 'deploy/prod/stack.env' 'a production stack change'
+expect_staging scripts/preflight.sh 'deploy/lib/load-stack.sh' 'a loader change'
+expect_staging scripts/preflight.sh 'docker-compose.local.yaml' 'a local Compose change'
+expect_staging scripts/preflight.sh 'deploy/staging/docker-compose.staging.yaml' 'a staging Compose change'
+expect_staging scripts/preflight.sh 'deploy/staging/prometheus.yml' 'a staging Prometheus change'
+expect_staging scripts/preflight.sh 'deploy/staging/up.sh' 'a staging release entry point change'
+expect_staging scripts/preflight.sh '.gitignore' 'the secret ignore list'
+expect_no_staging scripts/preflight.sh 'docs/probe.md' 'a documentation change'
+expect_no_staging scripts/preflight.sh 'deploy/staging-other/probe.txt' 'a path that only shares the prefix'
+
+mutated_staging_trigger="$fixture/preflight-no-staging-trigger.sh"
+sed 's/staging_contract_changed=1/staging_contract_changed=0/' scripts/preflight.sh >"$mutated_staging_trigger"
+chmod +x "$mutated_staging_trigger"
+expect_no_staging "$mutated_staging_trigger" 'deploy/staging/stack.env' 'a deleted staging trigger'
+
+mutated_staging_gate="$fixture/preflight-no-staging-gate.sh"
+sed 's#run "staging stack" ./scripts/tests/staging-stack-test.sh#: #' scripts/preflight.sh >"$mutated_staging_gate"
+chmod +x "$mutated_staging_gate"
+expect_no_staging "$mutated_staging_gate" 'deploy/staging/stack.env' 'a deleted staging gate'
 
 # The positive cases above are what turns red when a trigger or a gate is
 # removed. This run records that the mutation really disables the gate, so the
