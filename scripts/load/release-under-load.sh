@@ -25,19 +25,30 @@
 #            silent load cannot make the window look healthy.
 #
 # The release and load commands are pinned to this checkout's
-# deploy/staging/release.sh and scripts/load/run.sh. Only
+# deploy/staging/release.sh and scripts/load/run.sh. --release, --load-runner,
+# CTT_CUTOVER_RELEASE and CTT_CUTOVER_LOAD_RUNNER may only repeat those paths
+# (symlinks are resolved); anything else is a usage error. Only
 # deploy/staging/stack.env is accepted; the stack name, Compose project and
 # probe job are checked as well, and the pinned stack file is exported to both
 # children so an environment override cannot select local or production.
 #
+# PASS also requires real window coverage: at least one observation sample and
+# a release that ran for the requested observation window. A final sample is
+# taken after the release returns and judged for breaches, but it is kept in
+# final-sample.tsv and never counts as window coverage. samples.tsv holds only
+# the samples taken while the window was open.
+#
 # Evidence is written under .omp/acceptance/p5-2/runs/<UTC>/ (or --out-dir):
 # environment.txt, queries.txt, warmup.tsv, baseline.tsv, samples.tsv,
-# release.log, load.log and verdict.txt. URLs written to evidence and messages
-# have any userinfo removed; the API key is never printed.
+# final-sample.tsv, release.log, load.log and verdict.txt. URLs written to
+# evidence and messages have any userinfo removed; the API key is never
+# printed.
 #
 # curl, the pinned load runner and the pinned release are dependencies: a
-# missing one exits 3 before anything starts. Usage/configuration errors exit 2,
-# a red window exits 1, and a green window exits 0.
+# missing or non-executable one exits 3 before anything starts. A release or
+# runner path that does not resolve to its pinned file is a usage error, and so
+# is any other configuration error: both exit 2. A red window exits 1, and a
+# green window exits 0.
 set -uo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -62,11 +73,14 @@ Options:
   --out-dir DIR         evidence directory (default
                         .omp/acceptance/p5-2/runs/<UTC>)
   --env FILE            source configuration before the checks
-  --release PATH        must resolve to deploy/staging/release.sh
-  --load-runner PATH    must resolve to scripts/load/run.sh
+  --release PATH        may only repeat deploy/staging/release.sh; any other
+                        path is refused
+  --load-runner PATH    may only repeat scripts/load/run.sh; any other path is
+                        refused
   --k6 PATH             forward a k6 binary to the runner
   --load-duration DUR   k6 duration (default 1h, or CTT_LOAD_DURATION); it must
-                        cover the baseline and the observation window
+                        cover the baseline, the preparation allowance and the
+                        observation window
   -h, --help            this text
 
 Environment:
@@ -79,15 +93,18 @@ Environment:
   P5.1 steady scenario. Prefer the 0440 key file; the key is never printed.
   CTT_CUTOVER_SAMPLE_INTERVAL_S=10, CTT_CUTOVER_P95_FACTOR=1.5,
   CTT_CUTOVER_P95_ALLOWANCE_MS=50, CTT_CUTOVER_P95_MAX_MS=300,
-  CTT_CUTOVER_MIN_REQUEST_RATE=0.2,
+  CTT_CUTOVER_MIN_REQUEST_RATE=0.2, CTT_CUTOVER_PREP_ALLOWANCE_S=600,
   CTT_CUTOVER_LOAD_START_TIMEOUT_S=180 and
   CTT_CUTOVER_LOAD_STOP_TIMEOUT_S=15 tune the window.
+  CTT_CUTOVER_RELEASE and CTT_CUTOVER_LOAD_RUNNER are the environment form of
+  --release and --load-runner and are pinned the same way.
   CTT_CUTOVER_CURL_BIN overrides curl (tests only).
 
 Output:
   one CUTOVER: PASS|RED line and the evidence path. PASS requires the release
-  to exit 0, zero 5xx, a measured p95 at or below the explicit limit and the
-  load alive through the window.
+  to exit 0, zero 5xx, a measured p95 at or below the explicit limit, the load
+  alive through the window, at least one observation sample and a window that
+  lasted the requested observation seconds.
 EOF
 }
 
@@ -126,6 +143,21 @@ seconds_to_ms() {
 }
 redact_url() {
   printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#'
+}
+# Collapse `.` and `..` segments and repeated slashes so the path can be
+# compared with the only accepted one: `/ctt-server`.
+normalize_url_path() {
+  awk -v p="$1" 'BEGIN {
+      n = split(p, parts, "/")
+      out = ""
+      for (i = 1; i <= n; i++) {
+        part = parts[i]
+        if (part == "" || part == ".") continue
+        if (part == "..") { sub("/[^/]*$", "", out); continue }
+        out = out "/" part
+      }
+      print (out == "" ? "/" : out)
+    }'
 }
 resolve_executable() {
   local candidate=$1
@@ -289,6 +321,7 @@ p95_max=${CTT_CUTOVER_P95_MAX_MS:-300}
 start_timeout=${CTT_CUTOVER_LOAD_START_TIMEOUT_S:-180}
 stop_timeout=${CTT_CUTOVER_LOAD_STOP_TIMEOUT_S:-15}
 min_rate=${CTT_CUTOVER_MIN_REQUEST_RATE:-0.2}
+prep_allowance=${CTT_CUTOVER_PREP_ALLOWANCE_S:-600}
 load_duration=${duration_arg:-${CTT_LOAD_DURATION:-1h}}
 curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
 release_requested=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
@@ -313,13 +346,14 @@ require_uint 'load start timeout' "$start_timeout"
 require_uint 'load stop timeout' "$stop_timeout"
 [ "$stop_timeout" -ge 1 ] || die_usage 'load stop timeout must be at least 1 second'
 require_number 'minimum request rate' "$min_rate"
+require_uint 'preparation allowance' "$prep_allowance"
 
 load_is_duration "$load_duration" ||
   die_usage "load duration must be a k6 duration such as 30s, 10m or 1h: $load_duration"
 load_seconds=$(load_duration_seconds "$load_duration")
-required_seconds=$((baseline + observe))
+required_seconds=$((baseline + prep_allowance + observe))
 awk -v d="$load_seconds" -v r="$required_seconds" 'BEGIN { exit !(d + 0 >= r + 0) }' ||
-  die_usage "load duration $load_duration must cover the baseline (${baseline}s) and the window (${observe}s)"
+  die_usage "load duration $load_duration must cover the baseline (${baseline}s), preparation allowance (${prep_allowance}s) and window (${observe}s)"
 
 # Only the staging stack. Its identity is checked by the stack file itself, not
 # by the caller's environment, so a local or production file cannot slip in.
@@ -365,8 +399,11 @@ prom_display=$(redact_url "$prom_url")
 edge_url="http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT"
 
 # The load target is derived from the staging edge unless the caller names one.
-# A named target must still be this stack's edge; credentials in the URL are
-# refused rather than carried into evidence or messages.
+# A named target must still be this stack's edge with the /ctt-server path;
+# credentials and a query, fragment or space are refused rather than carried
+# into evidence or messages. `.` and `..` segments are collapsed before the
+# path is compared, so only `/ctt-server` (or a path that resolves to it) is
+# accepted.
 load_base=${CTT_LOAD_BASE_URL:-http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT/ctt-server}
 while [ "${load_base%/}" != "$load_base" ]; do load_base=${load_base%/}; done
 case "$load_base" in
@@ -379,12 +416,16 @@ esac
 case "$load_base" in
   *\?* | *\#* | *' '*) die_usage 'CTT_LOAD_BASE_URL must not contain a query, fragment or space' ;;
 esac
-case "$load_base" in
-  */ctt-server) ;;
-  *) die_usage "CTT_LOAD_BASE_URL must end in /ctt-server: $load_base" ;;
+load_rest=${load_base#*://}
+authority=${load_rest%%/*}
+load_path=''
+case "$load_rest" in
+  */*) load_path="/${load_rest#*/}" ;;
 esac
-authority=${load_base#*://}
-authority=${authority%%/*}
+normalized_path=$(normalize_url_path "$load_path")
+[ "$normalized_path" = '/ctt-server' ] ||
+  die_usage "CTT_LOAD_BASE_URL path must be exactly /ctt-server: $load_base"
+load_base="${load_base%%://*}://$authority$normalized_path"
 authority_host=${authority%:*}
 authority_port=${authority##*:}
 [ "$authority_port" = "$authority" ] && authority_port=''
@@ -429,11 +470,19 @@ probe_query="max(probe_success{job=\"$CTT_PROBE_JOB\"})"
 warmup_tsv="$out_dir/warmup.tsv"
 baseline_tsv="$out_dir/baseline.tsv"
 samples_tsv="$out_dir/samples.tsv"
+final_tsv="$out_dir/final-sample.tsv"
 breach_file="$out_dir/breach.txt"
 stop_file="$out_dir/.sampling-stop"
+# A reused evidence directory may still hold the previous run's stop file. The
+# sampler would exit before its first sample and only the trailing sample would
+# remain; remove it before coverage starts.
+if [ -e "$stop_file" ] || [ -L "$stop_file" ]; then
+  rm -f "$stop_file" || die_usage "cannot clear the stale sampler stop file: $stop_file"
+fi
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$warmup_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$baseline_tsv"
 printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$samples_tsv"
+printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed_s\n' >"$final_tsv"
 : >"$breach_file"
 : >"$out_dir/load.log"
 
@@ -451,6 +500,7 @@ baseline_p95_ms=''
 p95_limit_s=''
 p95_limit_ms=''
 baseline_count=0
+final_elapsed=0
 
 add_reason() {
   [ -n "${1:-}" ] || return 0
@@ -490,15 +540,8 @@ load_is_alive() {
 
 group_is_alive() {
   [ -n "${load_pgid:-}" ] || return 1
-  local pid state
-  for pid in $(pgrep -g "$load_pgid" 2>/dev/null); do
-    state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d '[:space:]')
-    case "$state" in
-      '' | Z*) ;;
-      *) return 0 ;;
-    esac
-  done
-  return 1
+  ps -A -o pgid= -o stat= 2>/dev/null |
+    awk -v g="$load_pgid" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit found ? 0 : 1 }'
 }
 
 stop_sampler() {
@@ -506,6 +549,7 @@ stop_sampler() {
   [ -n "${stop_file:-}" ] && : >"$stop_file"
   wait "$sampler_pid" 2>/dev/null
   sampler_pid=''
+  [ -n "${stop_file:-}" ] && rm -f "$stop_file"
 }
 
 # Stop the whole job, not just the process group leader. The leader may have
@@ -518,12 +562,9 @@ stop_load() {
   load_is_alive && leader_alive=1
 
   if group_is_alive; then
-    kill -TERM -- "-$load_pgid" 2>/dev/null || {
-      if [ -n "${load_pid:-}" ]; then
-        pkill -TERM -P "$load_pid" 2>/dev/null || true
-        kill -TERM "$load_pid" 2>/dev/null || true
-      fi
-    }
+    if ! kill -TERM -- "-$load_pgid" 2>/dev/null; then
+      [ -z "${load_pid:-}" ] || kill -TERM "$load_pid" 2>/dev/null
+    fi
     deadline=$((SECONDS + stop_timeout))
     while [ "$SECONDS" -lt "$deadline" ]; do
       if { [ -n "${load_pid:-}" ] && load_is_alive; } || group_is_alive; then
@@ -533,7 +574,9 @@ stop_load() {
       fi
     done
     if group_is_alive; then
-      kill -KILL -- "-$load_pgid" 2>/dev/null || true
+      if ! kill -KILL -- "-$load_pgid" 2>/dev/null; then
+        [ -z "${load_pid:-}" ] || kill -KILL "$load_pid" 2>/dev/null
+      fi
       sleep 0.2
     fi
   fi
@@ -659,6 +702,8 @@ write_environment() {
     printf 'release_command=%s\n' "$release_cmd"
     printf 'release_observe_s=%s\n' "$observe"
     printf 'baseline_s=%s\n' "$baseline"
+    printf 'preparation_allowance_s=%s\n' "$prep_allowance"
+    printf 'window_elapsed_s=%s\n' "$final_elapsed"
     printf 'sample_interval_s=%s\n' "$sample_interval"
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
@@ -677,17 +722,19 @@ sample_count() {
 }
 
 max_p95() {
-  awk -F'\t' 'NR > 1 && $3 != "" && $3 != "NaN" {
+  awk -F'\t' 'FNR > 1 && $3 != "" && $3 != "NaN" {
       if (!seen || $3 + 0 > max) { max = $3 + 0; seen = 1 }
     }
-    END { if (seen) printf "%.3f", max; else print "none" }' "$samples_tsv" 2>/dev/null
+    END { if (seen) printf "%.3f", max; else print "none" }' \
+    "$samples_tsv" "$final_tsv" 2>/dev/null
 }
 
 max_fivexx() {
-  awk -F'\t' 'NR > 1 && $2 != "" {
+  awk -F'\t' 'FNR > 1 && $2 != "" {
       if (!seen || $2 + 0 > max) { max = $2 + 0; seen = 1 }
     }
-    END { if (seen) printf "%.6f", max; else print "0" }' "$samples_tsv" 2>/dev/null
+    END { if (seen) printf "%.6f", max; else print "0" }' \
+    "$samples_tsv" "$final_tsv" 2>/dev/null
 }
 
 write_verdict() {
@@ -697,9 +744,8 @@ write_verdict() {
     printf 'verdict=%s\n' "$verdict"
     printf 'reasons=%s\n' "${reasons_dedup:-none}"
     printf 'colour=%s\n' "$colour"
-    printf 'observe_s=%s\n' "$observe"
-    printf 'baseline_s=%s\n' "$baseline"
-    printf 'sample_interval_s=%s\n' "$sample_interval"
+    printf 'preparation_allowance_s=%s\n' "$prep_allowance"
+    printf 'window_elapsed_s=%s\n' "$final_elapsed"
     printf 'baseline_samples=%s\n' "$baseline_count"
     printf 'baseline_p95_ms=%s\n' "${baseline_p95_ms:-unmeasured}"
     printf 'p95_limit_ms=%s\n' "${p95_limit_ms:-unmeasured}"
@@ -752,6 +798,11 @@ finalize() {
   if [ "${release_started:-0}" -eq 1 ] && [ "${release_status:-not-run}" != '0' ]; then
     add_reason "release_exit:$release_status"
   fi
+  if [ "${release_started:-0}" -eq 1 ]; then
+    [ "$(sample_count)" -ge 1 ] || add_reason 'no_observation_samples'
+    [ "${final_elapsed:-0}" -ge "$observe" ] ||
+      add_reason "window_coverage:${final_elapsed:-0}s<${observe}s"
+  fi
   stop_load
   if [ "$rc" -eq 0 ]; then
     if [ -z "$(dedupe_reasons)" ] && [ "${release_status:-not-run}" = '0' ] &&
@@ -763,9 +814,6 @@ finalize() {
     fi
   else
     verdict='RED'
-  fi
-  if [ "${release_started:-0}" -eq 1 ] && [ "$(sample_count)" -lt 1 ]; then
-    add_reason 'no_samples'
   fi
   write_verdict "$verdict"
   print_final "$verdict"
@@ -909,7 +957,7 @@ stop_sampler
 final_elapsed=$(( $(date +%s) - obs_start ))
 collect_sample
 sample_breaches
-sample_row "$samples_tsv" "$final_elapsed"
+sample_row "$final_tsv" "$final_elapsed"
 if [ -n "$SAMPLE_BREACHES" ]; then
   record_breaches
 fi

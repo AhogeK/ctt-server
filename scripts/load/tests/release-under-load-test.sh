@@ -231,6 +231,15 @@ STUB
 chmod +x "$fake_release"
 
 api_key='cttak_cutover_test_key_0123456789'
+poison_bin="$fixture/poison-bin"
+mkdir -p "$poison_bin"
+cat >"$poison_bin/pgrep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_PGREP_LOG:-/dev/null}"
+exit 1
+STUB
+chmod +x "$poison_bin/pgrep"
+pgrep_log="$fixture/pgrep-calls"
 device='3f2a1b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c'
 
 run_cmd() {
@@ -343,6 +352,17 @@ assert_not_contains 'the load URL secret is not echoed' 'secret'
 
 run_cmd env CTT_LOAD_DURATION=1s "$script" green --observe 1
 assert_status 'a load shorter than baseline plus window is refused' 2
+run_cmd env CTT_LOAD_BASE_URL='http://127.0.0.1:28080/prod/ctt-server' "$script" green
+assert_status 'a load path below /ctt-server is refused' 2
+assert_contains 'the path must be exactly /ctt-server' 'path must be exactly /ctt-server'
+
+run_cmd env CTT_LOAD_DURATION=1m CTT_CUTOVER_PREP_ALLOWANCE_S=60 \
+  CTT_CUTOVER_SAMPLE_INTERVAL_S=1 "$script" green --baseline 1 --observe 1
+assert_status 'a load that expires during preparation is refused' 2
+assert_contains 'the preparation allowance is named' 'preparation allowance'
+
+run_cmd env CTT_CUTOVER_PREP_ALLOWANCE_S=abc "$script" green
+assert_status 'a non-numeric preparation allowance is a usage error' 2
 
 run_cmd env "$script" --bogus
 assert_status 'an unknown option is a usage error' 2
@@ -384,6 +404,8 @@ assert_file_absent 'no load starts when curl is missing' "$load_args"
 # --- pass ----------------------------------------------------------------
 
 start_case pass
+mkdir -p "$out"
+: >"$out/.sampling-stop"
 run_cmd env "${common[@]}" "$script" green --observe 1 --out-dir "$out" -- --no-jar
 assert_status 'a clean cutover under load exits zero' 0
 assert_contains 'the pass verdict is printed' 'CUTOVER: PASS'
@@ -426,8 +448,45 @@ else
 fi
 assert_pid_file_stopped 'the load runner is stopped after the window' "$load_pid"
 assert_pid_file_stopped 'the load child is stopped after the window' "$load_child"
+assert_file_absent 'a stale stop file is removed from a reused out-dir' "$out/.sampling-stop"
+assert_file_exists 'the trailing sample has its own evidence file' "$out/final-sample.tsv"
+assert_file_contains 'the evidence records the window elapsed' 'window_elapsed_s=' "$out/verdict.txt"
+obs_rows=$(awk 'END { print NR - 1 }' "$out/samples.tsv")
+final_rows=$(awk 'END { print NR - 1 }' "$out/final-sample.tsv")
+verdict_samples=$(sed -n 's/^samples=//p' "$out/verdict.txt")
+assert_eq 'the verdict counts only observation samples' "$obs_rows" "$verdict_samples"
+assert_eq 'the trailing sample is kept once, outside the window' '1' "$final_rows"
+if [ "$obs_rows" -ge 1 ]; then
+  pass
+else
+  fail_case 'a stale stop file cannot skip the window' "samples.tsv holds $obs_rows rows"
+fi
 
 # --- p95 units and breaches ----------------------------------------------
+start_case duration-boundary
+run_cmd env "${common[@]}" CTT_LOAD_DURATION=62s CTT_CUTOVER_PREP_ALLOWANCE_S=60 \
+  "$script" green --baseline 1 --observe 1 --out-dir "$out"
+assert_status 'a load covering baseline, preparation and window is accepted' 0
+assert_contains 'the boundary run passes' 'CUTOVER: PASS'
+assert_file_contains 'the boundary duration reaches the runner' 'CTT_LOAD_DURATION=62s' "$load_env"
+assert_file_contains 'the evidence records the preparation allowance' \
+  'preparation_allowance_s=60' "$out/environment.txt"
+
+start_case duration-below-boundary
+run_cmd env "${common[@]}" CTT_LOAD_DURATION=61s CTT_CUTOVER_PREP_ALLOWANCE_S=60 \
+  "$script" green --baseline 1 --observe 1 --out-dir "$out"
+assert_status 'one second less than baseline, preparation and window is refused' 2
+assert_contains 'the boundary failure names the preparation allowance' 'preparation allowance'
+assert_file_absent 'no load starts below the duration boundary' "$load_args"
+
+start_case normalized-url
+run_cmd env "${common[@]}" CTT_LOAD_BASE_URL='http://127.0.0.1:28080/prod/../ctt-server' \
+  "$script" green --observe 1 --out-dir "$out"
+assert_status 'a path that resolves to /ctt-server is accepted' 0
+assert_file_contains 'the load targets the normalised path' \
+  '--base-url http://127.0.0.1:28080/ctt-server' "$load_args"
+assert_file_contains 'the evidence records the normalised path' \
+  'load_base_url=http://127.0.0.1:28080/ctt-server' "$out/environment.txt"
 
 start_case p95-spike
 run_cmd env "${common[@]}" FAKE_CURL_P95_OBS=0.150 "$script" green --observe 1 \
@@ -515,14 +574,21 @@ assert_status 'a breach in the trailing sample exits non-zero' 1
 assert_contains 'the trailing sample is judged' 'p95_spike:150.000ms>110.000ms'
 assert_file_contains 'the trailing sample is in the evidence' 'max_p95_ms=150.000' "$out/verdict.txt"
 
+start_case short-window 3 0.1
+run_cmd env "${common[@]}" "$script" green --observe 30 --out-dir "$out"
+assert_status 'a release that returns before the requested window is red' 1
+assert_contains 'the short window is named' 'window_coverage'
+assert_file_contains 'the evidence keeps the short window' 'window_coverage' "$out/verdict.txt"
+
 start_case load-death 3 2
-run_cmd env "${common[@]}" FAKE_LOAD_IGNORE_TERM=1 \
-  FAKE_RELEASE_KILL_LOAD_AFTER=0.3 FAKE_RELEASE_KILL_LOAD_SIGNAL=KILL "$script" green \
-  --observe 1 --out-dir "$out"
+run_cmd env "${common[@]}" "PATH=$poison_bin:$PATH" "FAKE_PGREP_LOG=$pgrep_log" \
+  FAKE_LOAD_IGNORE_TERM=1 FAKE_RELEASE_KILL_LOAD_AFTER=0.3 \
+  FAKE_RELEASE_KILL_LOAD_SIGNAL=KILL "$script" green --observe 1 --out-dir "$out"
 assert_status 'a load leader killed inside the window exits non-zero' 1
 assert_contains 'a dead load is red' 'CUTOVER: RED'
 assert_contains 'the dead load is named' 'load_exited'
 assert_pid_file_stopped 'the orphaned TERM-ignoring child is killed' "$load_child"
+assert_file_absent 'process-group cleanup does not consult pgrep' "$pgrep_log"
 
 start_case orphan-warmup 3 1.5
 run_cmd env "${common[@]}" FAKE_LOAD_IGNORE_TERM=1 FAKE_LOAD_EXIT_AFTER=0 \

@@ -131,13 +131,17 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: ./scripts/tests/preflight-scope-test.sh
 
-      # The load harness and the fault drills are local-first too: their
-      # self-tests need no k6, Docker or live stack, so a scenario or drill
-      # that can no longer parse cannot reach master. The classifier scopes
-      # them to the trees they read; a push runs them with every other gate.
+      # The load gates and the fault drills are local-first too: their
+      # self-tests need no k6, Docker or live stack, so a scenario, cutover
+      # wrapper or drill that can no longer parse cannot reach master. The
+      # classifier scopes them to the trees they read; a push runs them with
+      # every other gate.
       - name: Check the load harness
         if: needs.changes.outputs.code == 'true' && needs.changes.outputs.load_drills == 'true'
         run: ./scripts/load/tests/load-harness-test.sh
+      - name: Check cutover under load
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.load_drills == 'true'
+        run: ./scripts/load/tests/release-under-load-test.sh
       - name: Check the fault drills
         if: needs.changes.outputs.code == 'true' && needs.changes.outputs.load_drills == 'true'
         run: ./scripts/drills/verify.sh
