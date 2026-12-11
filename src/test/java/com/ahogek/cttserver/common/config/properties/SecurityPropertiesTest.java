@@ -257,4 +257,17 @@ class SecurityPropertiesTest {
                     .isGreaterThanOrEqualTo(1);
         }
     }
+
+    @Nested
+    @DisplayName("CookieProperties Binding Tests")
+    class CookiePropertiesTests {
+
+        @Test
+        @DisplayName("should scope the refresh cookie under the servlet context path")
+        void shouldScopeRefreshCookieUnderContextPath_whenDefaultProvided() {
+            assertThat(securityProperties.cookie().refreshTokenPath())
+                    .as("The refresh cookie path must include the /ctt-server context path")
+                    .isEqualTo("/ctt-server/api/v1/auth/refresh");
+        }
+    }
 }
