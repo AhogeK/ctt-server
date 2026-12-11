@@ -46,7 +46,13 @@ Render the payload on the production host with `./deploy/secrets/render.sh --env
   and `/ctt-server/swagger-ui.html` return **404**. The paths stay in the public allowlist because they
   no longer exist.
 - CORS reads `CORS_ALLOWED_ORIGINS` (and `CORS_ALLOWED_ORIGIN_PATTERNS`), falling back to
-  `FRONTEND_BASE_URL`. The base configuration no longer ships the `ctt.example.com` placeholder.
+  `FRONTEND_BASE_URL`. The value must be the exact deployed origin (`https://ctt.ahogek.com`):
+  a trailing slash, path, subdomain, different scheme or wildcard is a different origin. The
+  guard rejects localhost, wildcards and the `ctt.example.com` placeholder.
+- `ctt.security.cookie.refresh-token-path` is derived from `server.servlet.context-path`
+  (`/ctt-server/api/v1/auth/refresh`), so the browser sends the refresh cookie to the refresh
+  endpoint. `REFRESH_TOKEN_PATH` is a base-profile override, not a production knob: a stale value
+  cannot scope the cookie to a path the browser never calls.
 - `ctt.security.oauth.frontend-url` and `ctt.mail.frontend.base-url` require `FRONTEND_BASE_URL`: a
   production instance cannot silently keep pointing at `localhost:5173`.
 - `ctt.security.hcaptcha.site-key` and `secret-key` keep empty defaults in the base profile, so
@@ -112,6 +118,11 @@ the host network with the application.
 Verification is in `docs/ops-runbook.md` under "Edge headers and limits": send one
 request through the edge and read `clientIp` in the application log, then repeat
 after any change to the edge, the tunnel or the firewall.
+
+The access-host vhost states HSTS on the responses it generates itself (the 301 redirects, the root
+404 and the maintenance 503) and leaves proxied API responses to the application, so the browser
+sees exactly one header per response. The placement is described in `deploy/edge/README.md` and
+exercised by `scripts/tests/edge-nginx-hsts-test.sh`.
 
 
 ## Guard rules

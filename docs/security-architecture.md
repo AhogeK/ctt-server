@@ -99,7 +99,7 @@ Login/Refresh
 ┌─────────────────────┐
 │ Set Cookies          │
 │ - ctt_access_token   │  HttpOnly, Secure, SameSite=Lax, Path=/
-│ - ctt_refresh_token  │  HttpOnly, Secure, SameSite=Strict, Path=/api/v1/auth/refresh
+│ - ctt_refresh_token  │  HttpOnly, Secure, SameSite=Strict, Path=/ctt-server/api/v1/auth/refresh
 └──────────┬──────────┘
            │
            ▼
@@ -152,20 +152,26 @@ Authentication tokens are delivered exclusively via cookies with security-harden
 
 #### Cookie Attributes
 
-| Cookie              | HttpOnly | Secure | SameSite | Path                   | Max-Age              |
-|---------------------|----------|--------|----------|------------------------|----------------------|
-| `ctt_access_token`  | true     | true   | Lax      | `/`                    | 900s (15 min)        |
-| `ctt_refresh_token` | true     | true   | Strict   | `/api/v1/auth/refresh` | 1,209,600s (14 days) |
+| Cookie              | HttpOnly | Secure | SameSite | Path                                  | Max-Age              |
+|---------------------|----------|--------|----------|---------------------------------------|----------------------|
+| `ctt_access_token`  | true     | true   | Lax      | `/`                                   | 900s (15 min)        |
+| `ctt_refresh_token` | true     | true   | Strict   | `/ctt-server/api/v1/auth/refresh`     | 1,209,600s (14 days) |
+| `XSRF-TOKEN`        | false    | true   | Strict   | `/`                                   | session              |
 
 #### Cookie Scoping
 
-The refresh token cookie uses a narrow `Path` attribute scoped to the refresh endpoint. This means:
+The refresh token cookie uses a narrow `Path` attribute scoped to the refresh endpoint. The servlet
+context path is part of the browser-visible URL, so the cookie is scoped to
+`/ctt-server/api/v1/auth/refresh`, not to the bare endpoint. This means:
 
-- The browser only sends the refresh token cookie to `POST /api/v1/auth/refresh`
+- The browser only sends the refresh token cookie to `POST /ctt-server/api/v1/auth/refresh`
 - Other API endpoints never receive the refresh token
 - If the access token cookie is leaked via another path, the refresh token remains isolated
 
-The path is configurable via `ctt.security.cookie.refresh-token-path` (default: `/api/v1/auth/refresh`).
+The path is configurable via `ctt.security.cookie.refresh-token-path`. The base profile derives the
+default from `server.servlet.context-path` (with `REFRESH_TOKEN_PATH` as an override); production
+derives it from the context path only, so a stale environment value cannot scope the cookie to a
+path the browser never calls.
 
 #### CookieHelper Implementation
 
@@ -344,11 +350,11 @@ generated trace ID/socket IP instead of causing a silently dropped audit row.
 
 ### Double Submit Cookie Pattern
 
-CSRF protection uses Spring Security's `CookieCsrfTokenRepository` with `HttpOnly=false`. The CSRF token is stored in a cookie that JavaScript can read, and the server expects the token in a request header.
+CSRF protection uses Spring Security's `CookieCsrfTokenRepository` with `HttpOnly=false`. The CSRF token is stored in a cookie that JavaScript can read, and the server expects the token in a request header. The cookie is scoped to `/`, marked `Secure` and `SameSite=Strict`, and the request handler resolves it on every request so a fresh browser receives it before its first mutating call.
 
 #### How It Works
 
-1. Spring Security sets a `XSRF-TOKEN` cookie on the response (HttpOnly=false, so JS can read it)
+1. Spring Security sets a `XSRF-TOKEN` cookie on the response (`Path=/`, `Secure`, `SameSite=Strict`, `HttpOnly=false`, so the root frontend can read it)
 2. The frontend reads the cookie and sends the value in the `X-XSRF-TOKEN` header
 3. Spring Security compares the cookie value with the header value
 4. If they match, the request is allowed; otherwise, 403 Forbidden
@@ -366,10 +372,18 @@ The CSRF cookie must be readable by JavaScript to implement the Double Submit Co
 Public endpoints (those marked with `@PublicApi`) are exempt from CSRF checks. This prevents CSRF errors on login, registration, and other unauthenticated endpoints where no session cookie exists.
 
 ```java
-csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
-    .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+repository.setCookiePath("/");
+repository.setCookieCustomizer(cookie -> cookie.secure(true).sameSite("Strict"));
+
+csrf.csrfTokenRepository(repository)
+    .csrfTokenRequestHandler(new EagerCsrfTokenRequestHandler())
     .ignoringRequestMatchers(publicApiRegistry.getPublicUrls())
 ```
+
+`EagerCsrfTokenRequestHandler` calls `deferredCsrfToken.get()` after the standard handler writes the
+request attributes. Without that, the repository would only write the cookie when a request was
+validated, so a browser with no cookie could never obtain one.
 
 ### Frontend Integration
 
@@ -425,8 +439,8 @@ CORS is configured via `SecurityProperties.Cors` and applied to all `/api/**` en
 
 | Property                | Value                                                         |
 |-------------------------|---------------------------------------------------------------|
-| `allowedOrigins`        | `http://localhost:5173` (dev)                                 |
-| `allowedOriginPatterns` | `http://localhost:5173`, `https://ctt.example.com`            |
+| `allowedOrigins`        | `http://localhost:5173` (dev); the exact deployed origin in production (`https://ctt.ahogek.com`) |
+| `allowedOriginPatterns` | the same exact origins; no wildcard, subdomain pattern or path |
 | `allowedMethods`        | GET, POST, PUT, DELETE, PATCH, OPTIONS                        |
 | `allowedHeaders`        | Authorization, Content-Type, X-Requested-With, Accept, Origin |
 | `exposedHeaders`        | Authorization                                                 |
@@ -436,7 +450,7 @@ CORS is configured via `SecurityProperties.Cors` and applied to all `/api/**` en
 #### Development vs Production
 
 - **Development**: `http://localhost:5173` (Vue.js dev server)
-- **Production**: Configure `ctt.security.cors.allowed-origins` and `ctt.security.cors.allowed-origin-patterns` to your production domain
+- **Production**: `FRONTEND_BASE_URL` / `CORS_ALLOWED_ORIGINS` must be the exact deployed origin, `https://ctt.ahogek.com`. A trailing slash, path, subdomain, different scheme or wildcard is a different origin and is rejected.
 
 #### Credentials Support
 
@@ -450,9 +464,9 @@ ctt:
   security:
     cors:
       allowed-origins:
-        - "https://ctt.example.com"
+        - "https://ctt.ahogek.com"
       allowed-origin-patterns:
-        - "https://ctt.example.com"
+        - "https://ctt.ahogek.com"
       allowed-methods:
         - "GET"
         - "POST"
@@ -488,6 +502,12 @@ All responses include the following security headers, configured in `SecurityCon
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | Forces HTTPS for 1 year          |
 | `Content-Security-Policy`   | See below                             | Restricts resource loading       |
 | `Referrer-Policy`           | `no-referrer`                         | Prevents referrer header leakage |
+
+**HSTS at the edge.** The application emits `Strict-Transport-Security` on its own responses. The
+access-host vhost also states the same policy on responses nginx generates itself — the 80→443
+redirect, the `/ctt-server` context-root redirect, the reserved root 404 and the maintenance 503 —
+and deliberately not on proxied `/ctt-server/` responses, where the application's header is already
+present. Exactly one header reaches the browser per response.
 
 ### CSP Configuration
 
@@ -1075,7 +1095,7 @@ ctt:
         client-secret: "${GITHUB_CLIENT_SECRET}"
 
     cookie:
-      refresh-token-path: /api/v1/auth/refresh
+      refresh-token-path: "${server.servlet.context-path}/api/v1/auth/refresh"
 
     hcaptcha:
       site-key: "${HCAPTCHA_SITE_KEY}"

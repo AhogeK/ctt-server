@@ -146,6 +146,12 @@ class LoginAndTokenIntegrationTest {
             Cookie refreshCookie =
                     loginResult.getResponse().getCookie(CookieHelper.REFRESH_TOKEN_COOKIE);
             assertThat(refreshCookie).as("login must set the refresh token cookie").isNotNull();
+            assertThat(refreshCookie.getPath())
+                    .as("the refresh cookie must be scoped to the context-prefixed endpoint")
+                    .isEqualTo("/ctt-server/api/v1/auth/refresh");
+            assertThat(refreshCookie.getSecure()).isTrue();
+            assertThat(refreshCookie.isHttpOnly()).isTrue();
+            assertThat(refreshCookie.getAttribute("SameSite")).isEqualTo("Strict");
 
             mockMvc.perform(
                             post("/api/v1/auth/refresh")

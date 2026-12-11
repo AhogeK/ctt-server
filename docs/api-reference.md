@@ -29,6 +29,11 @@ the refresh token. The endpoint still accepts the body form for non-browser clie
 source carries a token, it returns `400 COMMON_003`; an invalid, expired or revoked token is
 `401 AUTH_003`/`AUTH_007` (or `403 AUTH_009` on reuse).
 
+The refresh cookie's `Path` is `/ctt-server/api/v1/auth/refresh`: the browser matches it against the
+public URL, which includes the `/ctt-server` context path, so no other API endpoint receives it.
+Mutating browser calls also send the double-submit token from the root-scoped `XSRF-TOKEN` cookie
+(`Path=/`, `Secure`, `SameSite=Strict`, readable by JavaScript) in the `X-XSRF-TOKEN` header.
+
 ### GitHub OAuth
 
 | Endpoint                                 | Method | Description                                                                                                                                            |
