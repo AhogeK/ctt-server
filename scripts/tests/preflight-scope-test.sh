@@ -47,6 +47,17 @@ grep -qF 'deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prome
 grep -qF 'run "staging stack" ./scripts/tests/staging-stack-test.sh' scripts/preflight.sh ||
   fail 'the staging-stack test is not part of preflight'
 
+# --- the collaboration notifier gate --------------------------------------
+
+grep -q '^collab_notify_changed=0$' scripts/preflight.sh ||
+  fail 'the collaboration notifier flag is not initialised'
+grep -q '^  collab_notify_changed=1$' scripts/preflight.sh ||
+  fail 'all-tree branch does not enable the collaboration notifier test'
+grep -qF "matches '^(\.github/workflows/collab-notify\.yml$|scripts/ci/notify-collaboration\.sh$|scripts/tests/collab-notify-test\.sh$|docs/ci\.md$)'" scripts/preflight.sh ||
+  fail 'the collaboration notifier classifier is missing or incomplete'
+grep -qF 'run "collaboration notification" ./scripts/tests/collab-notify-test.sh' scripts/preflight.sh ||
+  fail 'the collaboration notifier test is not part of preflight'
+
 # --- the load/drill gates -------------------------------------------------
 
 grep -q '^gate_wiring_changed=0$' scripts/preflight.sh || fail 'gate-wiring flag is not initialised'
@@ -76,6 +87,7 @@ outputs = changes.fetch("outputs")
 abort("changes.outputs.load_drills is not published") unless outputs.fetch("load_drills", "").include?("steps.classify.outputs.load_drills")
 abort("changes.outputs.code was removed") unless outputs.key?("code")
 abort("changes.outputs.migrations was removed") unless outputs.key?("migrations")
+abort("changes.outputs.collab_notify is not published") unless outputs.fetch("collab_notify", "").include?("steps.classify.outputs.collab_notify")
 
 classifier = changes.fetch("steps").find { |step| step["id"] == "classify" }
 abort("the classifier step is missing") unless classifier
@@ -85,6 +97,12 @@ script = classifier.fetch("run").to_s
 end
 abort("a push does not enable the load/drill gates") unless script.include?("load_drills=true")
 abort("the classifier does not publish load_drills") unless script.include?("load_drills=$load_drills")
+classifier_lines = script.lines.map(&:strip)
+abort("a push does not enable the collaboration notifier test") unless classifier_lines.include?('echo "collab_notify=true" >> "$GITHUB_OUTPUT"')
+abort("the classifier does not publish collab_notify") unless classifier_lines.include?('echo "collab_notify=$collab_notify" >> "$GITHUB_OUTPUT"')
+case_path = classifier_lines.index("scripts/tests/collab-notify-test.sh | docs/ci.md)")
+abort("the classifier does not end the collaboration case with the test and docs paths") unless case_path
+abort("the collaboration case does not assign collab_notify=true") unless classifier_lines[case_path + 1] == "collab_notify=true"
 
 steps = jobs.fetch("quality").fetch("steps")
 {
@@ -98,6 +116,15 @@ steps = jobs.fetch("quality").fetch("steps")
   abort("the #{label} self-test is not scoped by the classifier") unless guard.include?("needs.changes.outputs.load_drills == 'true'")
   abort("the #{label} self-test does not require the code gate") unless guard.include?("needs.changes.outputs.code == 'true'")
 end
+
+notifier_step = steps.find { |candidate| candidate["run"].to_s.strip == "./scripts/tests/collab-notify-test.sh" }
+abort("the collaboration notifier test is not a CI step") unless notifier_step
+notifier_guard = notifier_step["if"].to_s
+abort("the collaboration notifier test is not scoped by its classifier output") unless notifier_guard.include?("needs.changes.outputs.collab_notify == 'true'")
+abort("the collaboration notifier test is hidden behind the code gate") if notifier_guard.include?("needs.changes.outputs.code")
+checkout = steps.find { |candidate| candidate["uses"].to_s.start_with?("actions/checkout@") }
+abort("the quality job has no checkout") unless checkout
+abort("the checkout does not run for a notifier-only change") unless checkout["if"].to_s.include?("needs.changes.outputs.collab_notify == 'true'")
 RUBY
 }
 
@@ -144,6 +171,7 @@ probe_run() {
   stub "$repo/scripts/tests/check-deployment-facts-test.sh"
   stub "$repo/scripts/tests/preflight-scope-test.sh"
   stub "$repo/scripts/tests/staging-stack-test.sh"
+  stub "$repo/scripts/tests/collab-notify-test.sh"
   stub "$repo/scripts/load/tests/load-harness-test.sh"
   stub "$repo/scripts/load/tests/release-under-load-test.sh"
   stub "$repo/scripts/drills/verify.sh"
@@ -157,7 +185,13 @@ probe_run() {
   git -C "$repo" add -A
   git -C "$repo" commit -qm 'fixture base'
   mkdir -p "$(dirname "$repo/$probe")"
-  : >"$repo/$probe"
+  if [ -e "$repo/$probe" ]; then
+    # A tracked stub cannot be added as a new file; touching it is still a
+    # change the classifier must see.
+    printf '\n' >>"$repo/$probe"
+  else
+    : >"$repo/$probe"
+  fi
   last_status=0
   GATE_LOG="$log" "$repo/scripts/preflight.sh" --base HEAD >"$out" 2>&1 || last_status=$?
   last_log=$log
@@ -201,6 +235,36 @@ grep -qx 'preflight-scope-test.sh' "$last_log" ||
 expect_neither scripts/preflight.sh 'docs/probe.md' 'a documentation change'
 expect_neither scripts/preflight.sh 'scripts/loading/probe.txt' 'a path that only shares the prefix'
 
+# The collaboration notifier gate: each of its four files runs the offline
+# test, and unrelated paths do not.
+collab_ran() {
+  grep -qx 'collab-notify-test.sh' "$1"
+}
+
+expect_collab() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  collab_ran "$last_log" ||
+    fail "$3: the collaboration notifier test did not run"
+}
+
+expect_no_collab() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  if collab_ran "$last_log"; then
+    fail "$3: the collaboration notifier test ran"
+  fi
+}
+
+expect_collab scripts/preflight.sh '.github/workflows/collab-notify.yml' 'a notifier workflow change'
+expect_collab scripts/preflight.sh 'scripts/ci/notify-collaboration.sh' 'a notifier script change'
+expect_collab scripts/preflight.sh 'scripts/tests/collab-notify-test.sh' 'a notifier test change'
+expect_collab scripts/preflight.sh 'docs/ci.md' 'a notifier documentation change'
+expect_no_collab scripts/preflight.sh 'docs/probe.md' 'an unrelated documentation change'
+expect_no_collab scripts/preflight.sh 'scripts/ci-other/probe.sh' 'a path that only shares the prefix'
+
 # The staging contract gate: the trigger and the gate are wired for every path
 # the stack contract covers, and silent for the paths it does not.
 expect_staging() {
@@ -240,6 +304,16 @@ mutated_staging_gate="$fixture/preflight-no-staging-gate.sh"
 sed 's#run "staging stack" ./scripts/tests/staging-stack-test.sh#: #' scripts/preflight.sh >"$mutated_staging_gate"
 chmod +x "$mutated_staging_gate"
 expect_no_staging "$mutated_staging_gate" 'deploy/staging/stack.env' 'a deleted staging gate'
+
+mutated_collab_trigger="$fixture/preflight-no-collab-trigger.sh"
+sed 's/collab_notify_changed=1/collab_notify_changed=0/' scripts/preflight.sh >"$mutated_collab_trigger"
+chmod +x "$mutated_collab_trigger"
+expect_no_collab "$mutated_collab_trigger" 'scripts/ci/notify-collaboration.sh' 'a deleted notifier trigger'
+
+mutated_collab_gate="$fixture/preflight-no-collab-gate.sh"
+sed 's#run "collaboration notification" ./scripts/tests/collab-notify-test.sh#: #' scripts/preflight.sh >"$mutated_collab_gate"
+chmod +x "$mutated_collab_gate"
+expect_no_collab "$mutated_collab_gate" 'scripts/tests/collab-notify-test.sh' 'a deleted notifier gate'
 
 # The positive cases above are what turns red when a trigger or a gate is
 # removed. This run records that the mutation really disables the gate, so the
@@ -291,6 +365,36 @@ mutated_cutover_step="$fixture/ci-no-cutover-step.yml"
 grep -vF 'run: ./scripts/load/tests/release-under-load-test.sh' .github/workflows/ci.yml >"$mutated_cutover_step"
 if check_ci "$mutated_cutover_step" 2>/dev/null; then
   fail 'a deleted cutover CI step still passed the wiring check'
+fi
+
+mutated_collab_output="$fixture/ci-no-collab-output.yml"
+grep -vF 'collab_notify: ${{ steps.classify.outputs.collab_notify }}' .github/workflows/ci.yml >"$mutated_collab_output"
+if check_ci "$mutated_collab_output" 2>/dev/null; then
+  fail 'a deleted collaboration output still passed the wiring check'
+fi
+
+mutated_collab_step="$fixture/ci-no-collab-step.yml"
+grep -vF 'run: ./scripts/tests/collab-notify-test.sh' .github/workflows/ci.yml >"$mutated_collab_step"
+if check_ci "$mutated_collab_step" 2>/dev/null; then
+  fail 'a deleted collaboration CI step still passed the wiring check'
+fi
+
+mutated_collab_push="$fixture/ci-no-collab-push.yml"
+grep -vF 'echo "collab_notify=true" >> "$GITHUB_OUTPUT"' .github/workflows/ci.yml >"$mutated_collab_push"
+if check_ci "$mutated_collab_push" 2>/dev/null; then
+  fail 'a deleted push enablement still passed the wiring check'
+fi
+
+mutated_collab_assignment="$fixture/ci-no-collab-assignment.yml"
+sed '/^[[:space:]]*collab_notify=true$/d' .github/workflows/ci.yml >"$mutated_collab_assignment"
+if check_ci "$mutated_collab_assignment" 2>/dev/null; then
+  fail 'a deleted case assignment still passed the wiring check'
+fi
+
+mutated_collab_docs="$fixture/ci-no-collab-docs.yml"
+sed 's#scripts/tests/collab-notify-test.sh | docs/ci.md)#scripts/tests/collab-notify-test.sh)#' .github/workflows/ci.yml >"$mutated_collab_docs"
+if check_ci "$mutated_collab_docs" 2>/dev/null; then
+  fail 'a deleted docs/ci.md case path still passed the wiring check'
 fi
 
 # A git hook exports its repository's environment for the checkout it judges.
