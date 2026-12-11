@@ -28,7 +28,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P4.6、P5.1、P6.1–P6.4 已交付；P5.2 真实 staging 切流待证、P5.3 5/6（frpc 待操作窗）、P3.11 定时复测；P7.1 公网入口已上线但接入机 vhost 仍是合并前修订，P7.3/P7.4 代码已交付、生产验收未做，P7.2/P7.5 生产门未做 | 2026-12-11 P5/P6/P7 状态行按真实证据收口；版本 0.125.0 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P4.6、P6.1–P6.4 已交付；P5.1 harness 与一次性真实证据已取得但夜间任务未装（仍 🚧）、P5.2 真实 staging 切流待证、P5.3 5/6（frpc 待操作窗）、P3.11 定时复测；P7.1 公网入口已上线但接入机 vhost 仍是合并前修订，P7.3/P7.4 代码已交付、生产验收未做，P7.2/P7.5 生产门未做 | 2026-12-11 P5/P6/P7 状态行按真实证据收口；版本 0.125.0 |
 
 ## 🗺️ 计划总览
 
@@ -85,7 +85,7 @@ left side
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
 *** 发布链余项 🚧（P3.10 依赖自动升级 ✅；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
 *** 备份、恢复演练与密钥轮换 ✅（P4.1–P4.6，含基础镜像 OS 包安全刷新）
-*** 压测与故障演练 🚧（P5.1 ✅ 三场景真实 PASS；P5.2 🚧 真实切流待证；P5.3 🚧 5/6，frpc 待操作窗）
+*** 压测与故障演练 🚧（P5.1 🚧 一次性真实 PASS，夜间 timer/key/首跑待完成；P5.2 🚧 真实切流待证；P5.3 🚧 5/6，frpc 待操作窗）
 *** Runbook 与对外接入 🚧（P6 ✅；P7.1 已上线待 vhost 修订重装，P7.2–P7.5 生产门待做）
 ** 候选功能（待单独评估）⬜
 *** 统计接口开放调用
@@ -2457,7 +2457,7 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P5.1 ✅ | k6 三场景：稳态轮询、单设备 106 页排空（含出口带宽实测）、排行榜读峰值；`deploy/load/`（三场景、阈值 runner、nightly wrapper）与 `scripts/load/` 已交付 | 2026-12-11 真实 staging（`ctt-staging` blue）三场景全部 PASS：steady p95 82.384 ms / 200 请求 / 0 错误；drain p95 29.844 ms、106/106 页、48,447,583 B、123.804 Mbps；leaderboard p95 31.575 ms / 41 请求 / 0 错误。Prometheus pull 计数 +200/+106、Hikari pending 0、drain 峰值 CPU ≈0.29；负载 key 需在创建时授予 `READ`+`SYNC`（首轮 leaderboard 403 后仅扩 scope）。证据 `.omp/acceptance/p5-real-run/`。夜间 timer 尚未安装，本次以一次性真实运行验收。 | 中 |
+| P5.1 🚧 | k6 三场景：稳态轮询、单设备 106 页排空（含出口带宽实测）、排行榜读峰值；`deploy/load/`（三场景、阈值 runner、nightly wrapper）与 `scripts/load/` 已交付 | 2026-12-11 真实 staging（`ctt-staging` blue）一次性运行三场景全部 PASS：steady p95 82.384 ms / 200 请求 / 0 错误；drain p95 29.844 ms、106/106 页、48,447,583 B、123.804 Mbps；leaderboard p95 31.575 ms / 41 请求 / 0 错误。Prometheus pull 计数 +200/+106、Hikari pending 0、drain 峰值 CPU ≈0.29；负载 key 需在创建时授予 `READ`+`SYNC`（首轮 leaderboard 403 后仅扩 scope）。证据 `.omp/acceptance/p5-real-run/`。**缺口**：夜间 timer 未安装；负载 key 创建流程尚未固化 `READ`+`SYNC`；尚无一次由 timer 触发的夜间运行。完成需安装 timer、以 `READ`+`SYNC` 创建并校验 key，并取得一次定时运行的 p95/带宽/阈值判定。 | 中 |
 | P5.2 🚧 | 部署期零 5xx：压测同时做一次蓝绿发布；`scripts/load/release-under-load.sh` 与 env example 已交付，PASS 需 release 零退出、5xx = 0、p95 在限内、load 全程存活且窗口内至少一个真实采样 | 确定性子测试 159 checks、preflight 与 CI gate 已绿；真实 staging 切流尚无 PASS/FAIL 运行目录，保持 🚧，不用模拟数据替代。 | 高 |
 | P5.3 🚧 5/6 | 故障演练：停 DB、停 Redis、`kill -9` 应用、磁盘写满、outbox 卡死、**frpc 断开**；六个 drill 与 guard/self-check 已交付 | 真实 staging 已取得 5/6：outbox-stuck green（gauge 0→362→366→0、60 行标记清理为 0）；stop-db / stop-redis 首轮 RED（readiness 8 次 HTTP 000、从未 503；判定 bug 由 #120 修复，应用侧 30 s/60 s 阻塞由 #125 收敛为约 2 s），修复后同栈 green（readiness 1 s 内 503、liveness/API 200、无重启，run `20261211T135819Z-596080` / `20261211T135831Z-596932`）；kill-app green（host PID SIGKILL，RestartCount 0→1，15 s 后 readiness 200）；disk-full 特权模式 green（32 MiB loop ext4、24 MiB 填满、ENOSPC、host floor 未破；非特权调用因 root-owned mount 失败，已记录）；frpc-disconnect 未执行（真实公网中断需 operator window 与 sudo，按 runbook 不由 subagent 执行）。首轮与 kill-app/disk-full/outbox 证据在 `.omp/acceptance/p5-real-run/`；stop-db/stop-redis 修复后运行见 #125 正文。 | 高 |
 
@@ -2465,9 +2465,9 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P6.1 ✅ | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | `#108` 已交付新人发布 walkthrough、隧道恢复与六类故障矩阵，并保留告警、备份、密钥轮换章节；文档在 develop，master 同步随阶段收口 PR。 | 低 |
+| P6.1 ✅ | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | `#108` 已交付新人发布 walkthrough、隧道恢复与六类故障矩阵，并保留告警、备份、密钥轮换章节；`docs/ops-runbook.md` 与 `SECURITY.md` 均已在 master（`origin/master` 核对），仅 README 文档索引与状态账本随本阶段收口 PR 进入 master。 | 低 |
 | P6.2 ✅ | README 与 `docs/` 索引更新 | README 文档表已含 runbook、pgbackrest、CI、key rotation、email delivery；本次再补 `SECURITY.md`；仓库无 markdown/link checker，相对链接按 PR #108 的逐条解析结果记录。 | 低 |
-| P6.3 ✅ | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 本 PR 以 `0.125.0` 收口 P5–P7 状态行，并同批更新 `progress.md`/`activeContext.md`；P5.2/P5.3/P7 的缺口保留为 🚧。 | 低 |
+| P6.3 ✅ | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 本 PR 以 `0.125.0` 收口 P5–P7 状态行，并同批更新 `progress.md`/`activeContext.md`；P5.1 夜间任务、P5.2 真实切流、P5.3 frpc、P7 的缺口保留为 🚧。 | 低 |
 | P6.4 ✅ | 安全与运维文档收口：补 `SECURITY.md`（漏洞上报渠道与响应时限）；`docs/security-architecture.md` 与 `docs/api-governance.md` 已覆盖分层与限流，不再重复写；runbook 见 P6.1 | `#106` 交付 `SECURITY.md`：邮箱私密渠道、响应时限、报告证据与 in-scope targets；runbook 六类故障矩阵见 P6.1；两份既有安全文档未重复扩写。 | 低 |
 
 ##### P7 对外接入（P7.1–P7.5）
@@ -2509,7 +2509,7 @@ sequenceDiagram
 - [ ] 生产环境 `HCAPTCHA_SITE_KEY` 为空时启动失败（或至少有一条告警覆盖）；无 token 的注册请求返回 `SECURITY_006`，带真实 token 通过（启动 guard 与文件 secret 已交付 #115；生产 key 与真实 token 未验收）
 - [ ] 恢复码能完成一次二次验证且用后失效；用尽后可重新生成；`TOTP_ENCRYPTION_KEY` 不是仓库里的开发后备值
 - [ ] `PASSKEY_RP_ID` 与前端 origin 同注册域，Passkey 注册与登录均成功；上线后 rp-id 未再变更
-- [x] 应用看到的客户端 IP 是真实公网来源（`audit_logs` 与 `last_login_ip` 不是 `127.0.0.1` 或容器 IP）（P7.1：access log 与 `clientIp` 均有非回环、非隧道地址）
+- [ ] 应用看到的客户端 IP 是真实公网来源（`audit_logs` 与 `last_login_ip` 不是 `127.0.0.1` 或容器 IP）（P7.1 部分证据：nginx access log 与应用 `clientIp` 已见非回环、非隧道地址；`audit_logs.ip_address` 与 `users.last_login_ip` 的数据库断言仍待验收）
 - [ ] 生产登录态 Cookie 带 `Secure`（`X-Forwarded-Proto: https` 在整条链上生效）
 - [ ] frps 控制端口从公网不可达；`2024/tcp` 用途确认或关闭
 - [ ] 生产 `/swagger-ui.html`、`/v3/api-docs` 返回 404；`GITHUB_CLIENT_ID` / `HCAPTCHA_SITE_KEY` 任一缺失时启动失败
