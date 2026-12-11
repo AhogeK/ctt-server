@@ -29,7 +29,7 @@
 
 - **统一流水线（默认）**：计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR（可多 agent 并行在 PR 交互直至关闭） → 合并结束。提交、推送、PR 创建/合并、master 写操作按流水线与本地/CI 判据执行，不再等待用户逐次授权。review 可按需多轮进行，轮数由风险与 finding 决定，不预设只审一次。
 - **唯一人工边界**：仅当用户本人输入口令/生物验证/通行密钥、MFA、必须本人登录的账号控制台操作，或必须提供只有其持有的新凭据时停下并给出最小步骤；收到结果后继续。SSH、已有认证窗口中的 sudo、SOPS/API/文件/脚本、真实发信、密钥轮换与宿主演练都由 agent 自行完成，不得以「用户侧执行」移交；凭证不得打印进会话、日志或公开仓库。
-- **一阶段一 PR、完成即闭环**：PR 的单位是一个可独立验收的小阶段，不是一个提交；阶段内允许多个原子提交。禁止把 P5–P7 这类多阶段攒成集成大 PR 来“以后统一合并”，也不把每个原子提交拆成单独 PR。PR 标题与正文、issue 标题与正文必须使用国际开源规范： Conventional Commits 风格标题、英文正文、Summary/Verification/Residual risk（issue 用 Summary/Expected/Actual/Evidence），不以中文口语或内部坐标代替。PR 一达到本地门、review finding 清零就立即合并并关闭对应事项；子 agent 的完成标准是 finding 清零且 PR 已合并后回传，开放 PR 后新 finding 由主 agent 收口，不得以“PR 已开”或“还在修”作为完成。主 agent 默认留在 `develop` 做调度、PR 评审和合并；分支、worktree 与 PR 操作归交付 agent。
+- **一阶段一 PR、完成即闭环**：PR 的单位是一个可独立验收的小阶段，不是一个提交；阶段内允许多个原子提交。单提交 hotfix 可以存在，但不机械拆“一提交一 PR”。PR 标题可用 Conventional Commits（merge commit 复用标题），PR 正文用英文 Summary/Verification/Residual risk；**issue 标题必须是描述性现象/需求，不套 `fix(scope):`，类型/区域/优先级用 GitHub labels；issue 正文用 Summary/Expected/Actual/Evidence**。PR/issue 一达到本地门、review finding 清零就立即合并/关闭；子 agent 完成标准是 finding 清零且 PR 已合并后回传。主 agent 默认留在 `develop` 做调度、看板与 PR 合并；分支、worktree 与 PR 操作交付给具名 agent。
 - **同一切片评审收敛**：review finding 按根因汇总后一轮修完，复审沿用原 reviewer；同一根因第二轮仍不收敛即升级给主 agent 决策或换独立 owner，不得让 reviewer 与实现 agent 在同一切片无限往返。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
 - **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须按实际冲突范围并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
@@ -37,11 +37,12 @@
 - 代码变更同步 `gradle/libs.versions.toml` 的 `appVersion`：修复 PATCH+1、功能 MINOR+1、破坏性 MAJOR+1、开发中 `-SNAPSHOT`；全局查硬编码，代码用 `@Value("${info.app.version}")`。
 - 分支按变更性质决定，不默认每件事都开分支：AI-only 的记忆、计划、AGENTS 文档改动可直接在 `develop` 落盘，因为 AI 内容不进 master；非 AI 代码/配置/测试、需要本地门与 CI/PR 的变更，用 `feature/<kebab>` 或 worktree 分支；只有真发布/热修才建 `release/*`/`hotfix/*`，不在开发阶段提前占分支或 tag。
 - 代码/配置/测试类实施第一步先起分支；例外只有只读调查与纯状态检查。未提交改动停在 develop 上会被 pull/switch/stash 搅乱，事后迁移分支也带不走构建上下文。
-- 主 agent 默认留在 `develop` 做集成、调度与 AI 记录；非 AI 代码/配置/测试的验收与合并放到 worktree 子 agent 分支，共享依赖缓存、隔离构建输出。
+- 主 agent 是 watchdog/路由器：分发、转达、催办、排序、监控 PR/issue/Projects；实现、issue 审计、代码/最终评审、发布与清理交给具名 agent，主 agent 不以自己的结论代替 reviewer；只在必须串联或风险决策时等待。
 - worktree 是有生命周期的任务资源，不是常驻环境：目录固定为 `.worktrees/<kebab-purpose>/`，按任务或产物命名，不按 agent 名命名；多个 agent 做同一任务且写集不重叠时可共享该目录，必须由主 agent 在派发时声明共享职责和写边界。需要隔离写冲突时再派生 `.worktrees/<kebab-purpose>-<role>/`，role 用 `impl` / `review` / `release` 等语义角色，不用随机 agent id。只在实际并行任务开始时创建，任务完成、失败或取消后立即 `git worktree remove` 并删除对应临时分支。不得为预览、待用或“以后可能用”预先创建；结束前用 `git worktree list` 复查，只允许存在当前仍在运行的任务目录。
 - **Git 交付委派**：AI-only 的 develop 文档提交由主 agent 直接完成；需要占用 Git 索引、切分支、等待 CI/PR 或合并的交付交给独立 worktree 子 agent，主 agent 继续在另一工作树推进。派发写明交付范围、目标 worktree/分支、本地门判据、等待与 `agent://` 回传路径；worktree 只见已提交状态，未提交改动先在当前工作树提交或在目标 worktree 内完成。子 agent 只操作自己的 worktree；master 只收非 AI 内容且必须走 PR，完成后清理 worktree 与临时分支。
 - **实现纵切片并行触发**：计划有 ≥2 个写集不重叠且一个在关键路径的实现切片时，任务开始先冻结 argv/stdout/exit/路径/权限契约到 `.omp/plans/<topic>/interfaces.md`，再创建 `.worktrees/<kebab-purpose>-<role>/` 由独立 agent 拥有完整切片（实现+自身测试+`agent://` 回传）；主 agent 只集成与 PR 交互。少于三文件且无远程宿主依赖可在计划行写明豁免；只读/docs/review 不算关键路径并行。
 - **GitHub 看板事件驱动**：PR/issue/CI 状态必须用 GitHub 事件（`pull_request`、`issues`、`issue_comment`、`pull_request_review`、`workflow_run` 等）或由事件触发的 workflow/通知驱动，主 agent 不对 PR/issue 列表做高频轮询；`gh api` 只用于事件到达后的定点读取、写操作与低频对账。GitHub Actions 官方事件表没有 Projects v2 触发器，Projects 只能低频显式查询或将来接外部 webhook，不得声称已事件化。事件通知必须有明确的事件类型、去重与静默规则，避免 subagent 往返造成轰炸。
+- **流程优化与事故持久化**：任何 agent 调度、并行、PR/issue 粒度或命名、worktree、等待/通知、评审收敛、清理事故的改进，必须同批写入 `AGENTS.md`、`memory-bank` 与必要的 `.omp` evidence；口头约定与“我明白”无效。规则不落盘视为未完成。
 - **P4 阶段同步触发**：P4.1–P4.6 阶段表全部收口为 ✅ 后，按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行的真实执行依赖只存在于 develop 的生产前置能力、且不提前会使该行无法安全执行时成立：先由两路独立 reviewer 取证确认，再发一轮仅限非 AI 路径的前置同步 PR；例外不把该行提前标 ✅、不降低验收、不替代阶段收口后的常规同步（无差异则不重复发 PR）。P4.4 已由双审确认生产 0 用户/0 TOTP 密文时用 staging 彩排，不触发例外。
 - develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop、git reset 到初始状态。
 
