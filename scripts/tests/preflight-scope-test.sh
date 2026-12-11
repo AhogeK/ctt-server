@@ -139,7 +139,6 @@ probe_run() {
 }
 
 both_ran() {
-  grep -qx 'load-harness-test.sh' "$1" && grep -qx 'verify.sh' "$1"
   grep -qx 'load-harness-test.sh' "$1" &&
     grep -qx 'release-under-load-test.sh' "$1" &&
     grep -qx 'verify.sh' "$1"
@@ -150,7 +149,6 @@ expect_both() {
   [ "$last_status" -eq 0 ] ||
     fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
   if ! both_ran "$last_log"; then
-    fail "$3: the load harness and fault-drill self-tests did not both run"
     fail "$3: the load harness, cutover and fault-drill self-tests did not all run"
   fi
 }
@@ -159,8 +157,6 @@ expect_neither() {
   probe_run "$1" "$2"
   [ "$last_status" -eq 0 ] ||
     fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
-  if grep -qx 'load-harness-test.sh' "$last_log" || grep -qx 'verify.sh' "$last_log"; then
-    fail "$3: the load harness or fault-drill self-test ran"
   if grep -qx 'load-harness-test.sh' "$last_log" ||
     grep -qx 'release-under-load-test.sh' "$last_log" ||
     grep -qx 'verify.sh' "$last_log"; then

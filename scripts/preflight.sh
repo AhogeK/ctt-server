@@ -63,7 +63,6 @@ while [ $# -gt 0 ]; do
     --base=*)
       base_arg=${1#*=}; shift ;;
     -h | --help)
-      sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'
       sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
@@ -237,7 +236,6 @@ if [ "$load_drills_changed" -eq 1 ]; then
   run "fault drills" ./scripts/drills/verify.sh
 else
   echo ""
-  echo "== load harness and fault drills: skipped, the range touches no load or drill tree"
   echo "== load harness, cutover under load and fault drills: skipped, the range touches no load or drill tree"
 fi
 if [ "$migrations_changed" -eq 1 ]; then
