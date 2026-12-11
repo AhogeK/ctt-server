@@ -13,6 +13,12 @@
 #     destructive command, so removing a guard turns the case red; every matrix
 #     invocation is recorded with its exit, action log and evidence paths,
 #   - a failed stop in stop-db and frpc is still followed by a start,
+#   - stop-db and stop-redis keep wait_http's exit code: a readiness probe
+#     that never reports 503 during the outage is red, never green, and the
+#     final RED names the probe that actually failed,
+#   - kill-app proves the restart policy only with a host-process SIGKILL and
+#     reports BLOCKED (exit 6) when no safe path exists; docker kill, a manual
+#     stop, is never accepted as proof,
 #   - early dry-run and refusal paths, before the matrix stubs replace the
 #     recording stubs, invoke no external command and write no evidence.
 #
@@ -50,7 +56,7 @@ stub_log="$tmp/stub.log"
 
 # Every external command a drill could reach during a dry run or a guard
 # refusal; each records its argv, which must stay empty.
-for tool in docker systemctl curl jq sudo losetup mount umount mkfs.ext4; do
+for tool in docker systemctl curl jq sudo losetup mount umount mkfs.ext4 kill; do
   cat >"$tmp/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 printf '%s %s\n' "$(basename "$0")" "$*" >>"$STUB_LOG"
@@ -103,8 +109,9 @@ run_case "stop-redis --dry-run" 0 scripts/drills/stop-redis.sh --dry-run --evide
 expect_output "stop-redis --dry-run" 'docker stop --time 10 ctt-redis'
 
 run_case "kill-app --dry-run" 0 scripts/drills/kill-app.sh --dry-run --evidence "$tmp/evidence"
-expect_output "kill-app --dry-run" 'docker kill --signal=KILL'
+expect_output "kill-app --dry-run" 'SIGKILL the container'
 expect_output "kill-app --dry-run" 'RestartCount'
+expect_output "kill-app --dry-run" 'BLOCKED'
 
 run_case "disk-full --dry-run" 0 scripts/drills/disk-full.sh --dry-run --evidence "$tmp/evidence"
 expect_output "disk-full --dry-run" 'loop'
@@ -169,7 +176,12 @@ exists() { [ -f "$fixture/$1.state" ]; }
 cmd=$1
 shift
 case "$cmd" in
-  info) exit 0 ;;
+  info)
+    if [ "${1:-}" = "-f" ] && [ "${2:-}" = '{{.Name}}' ]; then
+      cat "$fixture/engine-name" 2>/dev/null || echo Linux
+    fi
+    exit 0
+    ;;
   inspect)
     tmpl= name=
     while [ $# -gt 0 ]; do
@@ -184,6 +196,8 @@ case "$cmd" in
       '{{.State.Status}}') exists "$name" && cat "$fixture/$name.state" || exit 1 ;;
       '{{.RestartCount}}') cat "$fixture/$name.restarts" 2>/dev/null || echo 0 ;;
       '{{.State.StartedAt}}') cat "$fixture/$name.started" 2>/dev/null || echo before ;;
+      '{{.State.Pid}}') cat "$fixture/$name.pid" 2>/dev/null || echo 0 ;;
+      '{{.HostConfig.RestartPolicy.Name}}') cat "$fixture/$name.restart" 2>/dev/null || echo unless-stopped ;;
       *Health*) echo healthy ;;
       *Config.Labels*) project_of "$name" ;;
       *Config.Env*) [ -f "$fixture/$name.env" ] && cat "$fixture/$name.env" || exit 1 ;;
@@ -202,14 +216,19 @@ case "$cmd" in
     record "docker start $name"
     echo running >"$fixture/$name.state"
     ;;
+  top)
+    name=$1
+    record "docker top $name"
+    pid=$(cat "$fixture/$name.pid" 2>/dev/null) || exit 1
+    printf 'UID PID PPID C STIME TTY TIME CMD\n'
+    printf 'root %s 1 0 00:00 ? 00:00:00 java\n' "$pid"
+    ;;
   kill)
+    # Docker treats kill as a manual stop: the container stays exited and the
+    # restart policy does not act. A drill that uses this cannot turn green.
     name=${!#}
     record "docker kill $name"
-    if [ -f "$fixture/fail-kill" ]; then exit 1; fi
-    echo running >"$fixture/$name.state"
-    n=$(cat "$fixture/$name.restarts" 2>/dev/null || echo 0)
-    echo $((n + 1)) >"$fixture/$name.restarts"
-    echo after >"$fixture/$name.started"
+    echo exited >"$fixture/$name.state"
     ;;
   exec)
     record "docker exec"
@@ -241,10 +260,18 @@ for redis in ctt-redis ctt-stg-redis; do
     redis_ok=0
   fi
 done
+dep_down=0
+if { [ "$pg" != running ] && [ "$stg_pg" != running ]; } || [ "$redis_ok" != 1 ]; then
+  dep_down=1
+fi
 case "$url" in
   *status/buildinfo*) body='{"status":"success"}'; code=200 ;;
   *actuator/health/readiness*)
-    if { [ "$pg" = running ] || [ "$stg_pg" = running ]; } && [ "$redis_ok" = 1 ]; then
+    if [ -f "$STUB_FIXTURE/readiness-stuck" ]; then
+      # The outage fixture keeps readiness UP: the drill must not accept it.
+      body='{"status":"UP"}'
+      code=200
+    elif { [ "$pg" = running ] || [ "$stg_pg" = running ]; } && [ "$redis_ok" = 1 ]; then
       body='{"status":"UP"}'
       code=200
     else
@@ -252,8 +279,24 @@ case "$url" in
       code=503
     fi
     ;;
-  *actuator/health/liveness*) body='{"status":"UP"}'; code=200 ;;
-  *api/v1/config/public*) body='{}'; code=200 ;;
+  *actuator/health/liveness*)
+    if [ -f "$STUB_FIXTURE/liveness-stuck" ] && [ "$dep_down" = 1 ]; then
+      body='{"status":"DOWN"}'
+      code=503
+    else
+      body='{"status":"UP"}'
+      code=200
+    fi
+    ;;
+  *api/v1/config/public*)
+    if [ -f "$STUB_FIXTURE/api-stuck" ] && [ "$dep_down" = 1 ]; then
+      body='{"status":"error"}'
+      code=500
+    else
+      body='{}'
+      code=200
+    fi
+    ;;
   *actuator/prometheus*) body='cttserver_business_mail_pending_oldest_seconds 0.0'; code=200 ;;
   *api/v1/query*)
     case "$query" in
@@ -272,7 +315,9 @@ exit 0
 STUB
 cat >"$tmp/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
+set -u
 [ "${1:-}" = "-n" ] && shift
+if [ -f "$STUB_FIXTURE/fail-sudo" ]; then exit 1; fi
 exec "$@"
 STUB
 cat >"$tmp/bin/systemctl" <<'STUB'
@@ -324,8 +369,41 @@ case "$filter" in
   *) echo 0 ;;
 esac
 STUB
+cat >"$tmp/bin/kill" <<'STUB'
+#!/usr/bin/env bash
+# Simulates a host-process SIGKILL: the container's main process dies and the
+# restart policy brings the container back, unless kill-no-restart says it
+# does not (the manual-stop behaviour Docker has for docker kill).
+set -u
+fixture=$STUB_FIXTURE
+record() { printf '%s\n' "$*" >>"$fixture/actions.log"; }
+sig=${1:-}
+sig=${sig#-}
+pid=${2:-}
+record "kill -$sig $pid"
+if [ -f "$fixture/fail-kill" ]; then exit 1; fi
+for pid_file in "$fixture"/*.pid; do
+  [ -e "$pid_file" ] || continue
+  [ "$pid" = "$(cat "$pid_file")" ] || continue
+  name=$(basename "$pid_file" .pid)
+  if [ -f "$fixture/kill-no-restart" ]; then
+    echo exited >"$fixture/$name.state"
+  else
+    n=$(cat "$fixture/$name.restarts" 2>/dev/null || echo 0)
+    echo $((n + 1)) >"$fixture/$name.restarts"
+    echo after >"$fixture/$name.started"
+    if [ -f "$fixture/kill-stays-restarting" ]; then
+      echo restarting >"$fixture/$name.state"
+    else
+      echo running >"$fixture/$name.state"
+    fi
+  fi
+  exit 0
+done
+exit 1
+STUB
 chmod +x "$tmp/bin/docker" "$tmp/bin/curl" "$tmp/bin/sudo" \
-  "$tmp/bin/systemctl" "$tmp/bin/uname" "$tmp/bin/jq"
+  "$tmp/bin/systemctl" "$tmp/bin/uname" "$tmp/bin/jq" "$tmp/bin/kill"
 
 fixture_reset() {
   rm -rf "$fixture"
@@ -342,6 +420,9 @@ fixture_reset() {
   done
   echo 0 >"$fixture/ctt-app-blue.restarts"
   echo before >"$fixture/ctt-app-blue.started"
+  echo 4242 >"$fixture/ctt-app-blue.pid"
+  echo unless-stopped >"$fixture/ctt-app-blue.restart"
+  echo Linux >"$fixture/engine-name"
   echo active >"$fixture/frpc.state"
   echo '{ path=/usr/bin/frpc ; argv[]=/usr/bin/frpc ; }' >"$fixture/frpc.exec"
 }
@@ -374,6 +455,8 @@ fixture_staging() {
   done
   echo 0 >"$fixture/ctt-stg-app-blue.restarts"
   echo before >"$fixture/ctt-stg-app-blue.started"
+  echo 4343 >"$fixture/ctt-stg-app-blue.pid"
+  echo unless-stopped >"$fixture/ctt-stg-app-blue.restart"
 }
 
 
@@ -407,6 +490,14 @@ assert_no_actions() {
   fi
 }
 
+assert_not_green() {
+  if printf '%s\n' "$last_output" | grep -q 'DRILL: green'; then
+    bad "$1 claimed green"
+  else
+    note "ok: $1 did not claim green"
+  fi
+}
+
 guard_case() {
   local name=$1 expected=$2
   shift 2
@@ -426,7 +517,73 @@ if stub_case "positive control stop-db" 0 scripts/drills/stop-db.sh \
   else
     bad "guard: positive control stop-db did not issue stop and start"
   fi
+  if printf '%s\n' "$last_output" | grep -q 'confirmed: readiness 503 OUT_OF_SERVICE'; then
+    note "ok: stop-db observed 503 OUT_OF_SERVICE during the outage"
+  else
+    bad "stop-db did not observe 503 OUT_OF_SERVICE during the outage"
+  fi
 fi
+
+fixture_local
+if stub_case "positive control stop-redis" 0 scripts/drills/stop-redis.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  if grep -qx 'docker stop ctt-redis' "$fixture/actions.log" &&
+    grep -qx 'docker start ctt-redis' "$fixture/actions.log"; then
+    note "ok: guard: positive control stop-redis issued stop and start"
+  else
+    bad "guard: positive control stop-redis did not issue stop and start"
+  fi
+  if printf '%s\n' "$last_output" | grep -q 'confirmed: readiness 503 OUT_OF_SERVICE'; then
+    note "ok: stop-redis observed 503 OUT_OF_SERVICE during the outage"
+  else
+    bad "stop-redis did not observe 503 OUT_OF_SERVICE during the outage"
+  fi
+fi
+
+# The final verdict note must name the probe that actually failed; stdout only
+# carries the RED record, so read the evidence.md the drill printed.
+assert_verdict_note() {
+  local name=$1 pattern=$2 dir
+  dir=$(printf '%s\n' "$last_output" | sed -n 's/^evidence: //p' | tail -n 1)
+  if [ -n "$dir" ] && [ -f "$dir/evidence.md" ] && grep -q -- "$pattern" "$dir/evidence.md"; then
+    note "ok: $name verdict names '$pattern'"
+  else
+    bad "$name verdict does not name '$pattern'"
+  fi
+}
+
+# Mutation tests for the verdict: `if ! wait_http; then rc=$?` kept the
+# negated 0 and turned these runs green. Each case keeps one probe healthy
+# during the outage, so only the preserved exit code makes it red, and the
+# final RED must name the probe that actually failed.
+for drill in stop-db stop-redis; do
+  fixture_local
+  : >"$fixture/readiness-stuck"
+  if stub_case "$drill without a 503 observation is red" 4 \
+    env DRILL_READINESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
+    --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+    assert_not_green "$drill without a 503"
+    assert_verdict_note "$drill readiness" 'readiness never reported 503 OUT_OF_SERVICE'
+  fi
+
+  fixture_local
+  : >"$fixture/liveness-stuck"
+  if stub_case "$drill with a failing liveness is red" 4 \
+    env DRILL_LIVENESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
+    --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+    assert_not_green "$drill with a failing liveness"
+    assert_verdict_note "$drill liveness" 'liveness did not stay 200 UP'
+  fi
+
+  fixture_local
+  : >"$fixture/api-stuck"
+  if stub_case "$drill with a failing public endpoint is red" 4 \
+    env DRILL_LIVENESS_DOWN_TIMEOUT=2 scripts/drills/$drill.sh \
+    --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+    assert_not_green "$drill with a failing public endpoint"
+    assert_verdict_note "$drill public endpoint" 'public endpoint did not stay 200'
+  fi
+done
 
 fixture_local
 echo ctt-prod >"$fixture/project"
@@ -514,18 +671,111 @@ guard_case "inactive tunnel unit" 3 scripts/drills/frpc-disconnect.sh \
   --evidence "$fixture/evidence"
 
 
-# kill-app's verdict comes from the observed post-kill state: OOM or an
-# unexpected exit code is red; an already-restarted container makes the exit
-# unobservable, and the verdict says so instead of claiming 137.
+# kill-app must prove the restart policy with a host-process SIGKILL, never
+# with docker kill, which Docker treats as a manual stop. The kill stub
+# restarts the container unless the case asks it not to.
+fixture_local
+if stub_case "kill-app proves the restart policy with a host SIGKILL" 0 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  if grep -qx 'kill -9 4242' "$fixture/actions.log"; then
+    note "ok: kill-app delivered SIGKILL to the container's host PID"
+  else
+    bad "kill-app did not deliver SIGKILL to the container's host PID"
+  fi
+  if grep -q '^docker kill' "$fixture/actions.log"; then
+    bad "kill-app used docker kill, which is a manual stop and not restart-policy proof"
+  else
+    note "ok: kill-app never used docker kill"
+  fi
+  if printf '%s\n' "$last_output" | grep -q 'DRILL: green'; then
+    note "ok: kill-app reported green after the restart policy acted"
+  else
+    bad "kill-app did not report green after the restart policy acted"
+  fi
+fi
+
+fixture_local
+: >"$fixture/fail-sudo"
+if stub_case "kill-app blocks without a safe host SIGKILL path" 6 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_no_actions "blocked kill-app"
+  if printf '%s\n' "$last_output" | grep -q 'DRILL: BLOCKED'; then
+    note "ok: blocked kill-app reported BLOCKED"
+  else
+    bad "blocked kill-app did not report BLOCKED"
+  fi
+  assert_not_green "blocked kill-app"
+fi
+
+fixture_local
+echo other-host >"$fixture/engine-name"
+if stub_case "kill-app blocks when the engine is another host" 6 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_no_actions "remote engine without a route"
+  if printf '%s\n' "$last_output" | grep -q 'is not this host'; then
+    note "ok: kill-app named the engine/host mismatch"
+  else
+    bad "kill-app did not name the engine/host mismatch"
+  fi
+fi
+
+fixture_local
+echo no >"$fixture/ctt-app-blue.restart"
+if stub_case "kill-app is red without a restart policy" 1 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_no_actions "missing restart policy"
+  assert_not_green "missing restart policy"
+fi
+
+fixture_local
+: >"$fixture/kill-no-restart"
+echo 'exited|137|false' >"$fixture/kill-inspect"
+if stub_case "host SIGKILL without a restart-policy restart is red" 1 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_not_green "host SIGKILL without a restart"
+  if grep -qx 'docker start ctt-app-blue' "$fixture/actions.log"; then
+    note "ok: kill-app started the container explicitly after the policy failed"
+  else
+    bad "kill-app did not recover the container after the policy failed"
+  fi
+  if printf '%s\n' "$last_output" | grep -q 'RestartCount did not increment'; then
+    note "ok: kill-app recorded that RestartCount did not increment"
+  else
+    bad "kill-app did not record the missing restart"
+  fi
+fi
+
+fixture_local
+: >"$fixture/kill-stays-restarting"
+echo 'restarting|137|false' >"$fixture/kill-inspect"
+if stub_case "kill-app is red when the restarted container never settles" 5 \
+  env DRILL_RESTART_OBSERVE_TIMEOUT=2 DRILL_RECOVERY_TIMEOUT=2 \
+  scripts/drills/kill-app.sh \
+  --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
+  assert_not_green "restarted container never settling"
+  if grep -qx 'docker start ctt-app-blue' "$fixture/actions.log"; then
+    bad "kill-app started the container manually after the restart policy acted"
+  else
+    note "ok: kill-app did not start the container manually after the restart policy acted"
+  fi
+  if printf '%s\n' "$last_output" | grep -q 'did not settle into running'; then
+    note "ok: kill-app recorded that the restarted container never settled"
+  else
+    bad "kill-app did not record the unsettled restart"
+  fi
+fi
+
+# The verdict still rejects OOM and a non-SIGKILL exit from the observed state.
 fixture_local
 echo 'running|0|true' >"$fixture/kill-inspect"
 if stub_case "kill-app rejects OOMKilled" 1 scripts/drills/kill-app.sh \
   --confirm --app-container ctt-app-blue --evidence "$fixture/evidence"; then
-  if printf '%s\n' "$last_output" | grep -q 'DRILL: green'; then
-    bad "kill-app claimed green with OOMKilled=true"
-  else
-    note "ok: kill-app recorded red for OOMKilled=true"
-  fi
+  assert_not_green "kill-app with OOMKilled=true"
 fi
 
 fixture_local

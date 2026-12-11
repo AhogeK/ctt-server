@@ -5,7 +5,7 @@
 #
 #   stop-db            stop the PostgreSQL container, prove degraded readiness
 #   stop-redis         stop the Redis container, prove degraded readiness
-#   kill-app           SIGKILL the application container, prove the restart policy
+#   kill-app           host SIGKILL the application process, prove the restart policy
 #   disk-full          fill a bounded loopback filesystem, prove the host is safe
 #   outbox-stuck       reproduce an undated mail backlog, prove its detection
 #   frpc-disconnect    host-only: stop the frp client and prove tunnel recovery
@@ -16,7 +16,8 @@
 # --app-container NAME, --evidence DIR, --timeout SECS.
 #
 # Exit codes are the drill's: 0 green/dry-run, 1 red, 2 usage, 3 guard refusal,
-# 4 timeout/interrupted, 5 injected but recovery incomplete.
+# 4 timeout/interrupted, 5 injected but recovery incomplete, 6 blocked (no safe
+# host SIGKILL path; nothing was touched).
 set -uo pipefail
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
