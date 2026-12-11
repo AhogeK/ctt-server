@@ -97,11 +97,12 @@ script = classifier.fetch("run").to_s
 end
 abort("a push does not enable the load/drill gates") unless script.include?("load_drills=true")
 abort("the classifier does not publish load_drills") unless script.include?("load_drills=$load_drills")
-%w[.github/workflows/collab-notify.yml scripts/ci/notify-collaboration.sh scripts/tests/collab-notify-test.sh docs/ci.md].each do |pattern|
-  abort("the classifier does not match #{pattern}") unless script.include?(pattern)
-end
-abort("a push does not enable the collaboration notifier test") unless script.include?("collab_notify=true")
-abort("the classifier does not publish collab_notify") unless script.include?("collab_notify=$collab_notify")
+classifier_lines = script.lines.map(&:strip)
+abort("a push does not enable the collaboration notifier test") unless classifier_lines.include?('echo "collab_notify=true" >> "$GITHUB_OUTPUT"')
+abort("the classifier does not publish collab_notify") unless classifier_lines.include?('echo "collab_notify=$collab_notify" >> "$GITHUB_OUTPUT"')
+case_path = classifier_lines.index("scripts/tests/collab-notify-test.sh | docs/ci.md)")
+abort("the classifier does not end the collaboration case with the test and docs paths") unless case_path
+abort("the collaboration case does not assign collab_notify=true") unless classifier_lines[case_path + 1] == "collab_notify=true"
 
 steps = jobs.fetch("quality").fetch("steps")
 {
@@ -376,6 +377,24 @@ mutated_collab_step="$fixture/ci-no-collab-step.yml"
 grep -vF 'run: ./scripts/tests/collab-notify-test.sh' .github/workflows/ci.yml >"$mutated_collab_step"
 if check_ci "$mutated_collab_step" 2>/dev/null; then
   fail 'a deleted collaboration CI step still passed the wiring check'
+fi
+
+mutated_collab_push="$fixture/ci-no-collab-push.yml"
+grep -vF 'echo "collab_notify=true" >> "$GITHUB_OUTPUT"' .github/workflows/ci.yml >"$mutated_collab_push"
+if check_ci "$mutated_collab_push" 2>/dev/null; then
+  fail 'a deleted push enablement still passed the wiring check'
+fi
+
+mutated_collab_assignment="$fixture/ci-no-collab-assignment.yml"
+sed '/^[[:space:]]*collab_notify=true$/d' .github/workflows/ci.yml >"$mutated_collab_assignment"
+if check_ci "$mutated_collab_assignment" 2>/dev/null; then
+  fail 'a deleted case assignment still passed the wiring check'
+fi
+
+mutated_collab_docs="$fixture/ci-no-collab-docs.yml"
+sed 's#scripts/tests/collab-notify-test.sh | docs/ci.md)#scripts/tests/collab-notify-test.sh)#' .github/workflows/ci.yml >"$mutated_collab_docs"
+if check_ci "$mutated_collab_docs" 2>/dev/null; then
+  fail 'a deleted docs/ci.md case path still passed the wiring check'
 fi
 
 # A git hook exports its repository's environment for the checkout it judges.
