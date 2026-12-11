@@ -26,10 +26,11 @@ live. The root 404 is the current, honest answer until the frontend is added.
 HSTS is stated for two different kinds of response. The application emits it on
 its own responses. This vhost states it on every response nginx generates
 itself — the 80→443 redirect, the `/ctt-server` context-root redirect, the root
-404 and the maintenance 503 — and deliberately not on proxied `/ctt-server/`
-responses, where the application's header is already present. Exactly one
-header reaches the browser per response. A frontend added later must state the
-policy in its own location.
+404, the maintenance 503, and the 413/429 from its body and rate limits — and
+deliberately not on proxied `/ctt-server/` responses, where the application's
+header is already present. An upstream 503 passes through with the header its
+hop already states, so exactly one header reaches the browser per response.
+A frontend added later must state the policy in its own location.
 
 ## What the host must already have
 
@@ -77,8 +78,8 @@ tail -n 5 /var/log/nginx/ctt-access.log
 
 The rendered policy is exercised without touching a host by
 `scripts/tests/edge-nginx-hsts-test.sh` (Docker and `nginx:1.27-alpine`): it renders the file with a
-self-signed certificate and a stub upstream, then checks the 301/404/503 headers and that a proxied
-response carries exactly one.
+self-signed certificate and a stub upstream, then checks the 301/404/413/429/503 headers and that a
+proxied response carries exactly one.
 
 ## What this file does **not** secure
 

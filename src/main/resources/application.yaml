@@ -203,6 +203,7 @@ ctt:
       allowed-headers:
         - "Authorization"
         - "Content-Type"
+        - "X-XSRF-TOKEN"
         - "X-Requested-With"
         - "Accept"
         - "Origin"
