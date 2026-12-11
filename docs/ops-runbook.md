@@ -505,7 +505,7 @@ is a fix forward, not another switch.
 | `Prometheus is not answering` | the observation window cannot judge anything | start the observation stack; a release without probes is not a release |
 | `<colour> never became ready` | readiness stayed 503 for three minutes | read the colour's log and readiness body; the serving colour did not move |
 | `returning traffic to <colour>` | a later release breached; traffic is returning to the previous colour | fix the cause before retrying the same digest; the previous image is still serving |
-| `traffic did not return to` | a first release breached; there is no previous colour to return to | treat as a failed first release; the new colour stays at the edge, so fix forward |
+| `traffic did not return to` | the switch back did not complete: on a later release the previous colour exists but the edge refused the return (reload, admin endpoint, or the request through it); on a first release there is no previous colour to return to | run `./deploy/prod/switch-colour.sh` with no argument to confirm which colour the edge holds now; if it holds the previous colour, verify the public path and retry the release; if it holds the new colour, repair the edge/admin path and return traffic on a later release, or fix forward on a first release |
 | `runs <ref>, not the reference the deploy job verified` | the pulled image does not carry that digest | stop; treat the registry or the verification as suspect |
 | `--rollback does not take --image` | a rollback was given a new target | rerun `--rollback` alone; the previous colour already holds its image |
 | `nothing is serving yet` | a rollback was attempted on a host with no serving colour | release the first colour instead |
