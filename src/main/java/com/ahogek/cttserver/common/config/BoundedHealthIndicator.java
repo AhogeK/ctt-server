@@ -19,12 +19,17 @@ import java.util.concurrent.TimeoutException;
  *
  * <p>Boot's database and Redis indicators call straight through to their clients. A stopped
  * database makes {@code getConnection} wait for Hikari's connection timeout; a stopped Redis makes
- * {@code INFO} wait for Lettuce's command timeout. Both are longer than a probe's client timeout,
- * so the probe records no response at all instead of seeing the {@code OUT_OF_SERVICE} it needs to
- * stop routing traffic.
+ * {@code INFO} wait for Lettuce's command timeout. Both are longer than the readiness probe's
+ * 4-second client timeout, so the probe records no response at all instead of seeing the {@code
+ * OUT_OF_SERVICE} it needs to stop routing traffic.
  *
- * <p>Only the readiness contribution is bounded. The application's connection pool and Redis
- * timeouts stay as configured, and liveness does not call this wrapper.
+ * <p>The bound applies to the {@code db} and {@code redis} contributors wherever they are
+ * evaluated, including the primary health endpoint. Liveness does not include either contributor,
+ * so it stays independent. The application's connection pool and Redis client timeouts stay as
+ * configured.
+ *
+ * <p>Failure details follow the {@link HealthIndicator} contract: exception text is included only
+ * when {@code includeDetails} is true, so a details-free response never serializes it.
  *
  * @author AhogeK [ahogek@gmail.com]
  * @since 2026-12-11
@@ -59,26 +64,42 @@ final class BoundedHealthIndicator implements HealthIndicator {
         } catch (RejectedExecutionException ex) {
             // A saturated executor means a previous check is still stuck; never let that
             // turn into an unbounded wait on this request thread.
-            return Health.down(ex).build();
+            return failure(ex, includeDetails);
         }
         try {
-            return check.get(this.timeout.toMillis(), TimeUnit.MILLISECONDS);
+            Health health = check.get(this.timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (health == null || includeDetails) {
+                return health;
+            }
+            return Health.status(health.getStatus()).build();
         } catch (TimeoutException ex) {
             check.cancel(true);
-            return Health.down(
-                            new TimeoutException(
-                                    this.name
-                                            + " health check did not answer within "
-                                            + this.timeout.toMillis()
-                                            + "ms"))
-                    .build();
+            return timeoutFailure(includeDetails);
         } catch (ExecutionException ex) {
-            return Health.down(ex.getCause()).build();
+            Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+            return failure(cause, includeDetails);
         } catch (InterruptedException ex) {
             check.cancel(true);
             Thread.currentThread().interrupt();
-            return Health.down(ex).build();
+            return failure(ex, includeDetails);
         }
+    }
+
+    private Health timeoutFailure(boolean includeDetails) {
+        if (!includeDetails) {
+            return Health.down().build();
+        }
+        return Health.down(
+                        new TimeoutException(
+                                this.name
+                                        + " health check did not answer within "
+                                        + this.timeout.toMillis()
+                                        + "ms"))
+                .build();
+    }
+
+    private static Health failure(Throwable failure, boolean includeDetails) {
+        return includeDetails ? Health.down(failure).build() : Health.down().build();
     }
 
     @Override

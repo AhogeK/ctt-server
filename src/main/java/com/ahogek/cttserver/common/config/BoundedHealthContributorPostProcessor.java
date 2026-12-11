@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class BoundedHealthContributorPostProcessor implements BeanPostProcessor, AutoCloseable {
 
-    /** Short enough to answer inside a 10-second probe even with both dependencies down. */
-    static final Duration TIMEOUT = Duration.ofSeconds(2);
+    /** Two bounded checks (db then redis) stay inside the 4-second readiness client timeout. */
+    static final Duration TIMEOUT = Duration.ofSeconds(1);
 
     private static final Set<String> BEAN_NAMES =
             Set.of(
