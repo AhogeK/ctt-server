@@ -31,8 +31,8 @@ is the VM's, not this machine's. On a Linux host the rehearsal runs directly.
 | Edge (public path) | 18080 | 28080 |
 | Blue colour | 18081 | 28081 |
 | Green colour | 18082 | 28082 |
-| Blue management | 8081 | 8181 |
-| Green management | 8082 | 8182 |
+| Blue management | 8081 | 28181 |
+| Green management | 8082 | 28182 |
 | Caddy admin | 2019 | 2029 |
 | Prometheus | 9090 | 9190 |
 | Blackbox | 9115 | 9215 |
