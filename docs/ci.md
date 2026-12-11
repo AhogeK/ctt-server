@@ -589,6 +589,63 @@ lines are the last steps rather than the conclusion. For a merge on `master`,
 `.github/scripts/wait-for-head.sh <branch>` still waits for every run the merge
 created, including `Publish` and the notification runs.
 
+## When collaboration happens, someone hears it
+
+`.github/workflows/collab-notify.yml` announces pull request, issue and review
+activity in the same Telegram chat as the failure messages. It is event-driven
+on purpose: GitHub already pushes each subscribed event's payload to the
+workflow, so there is no scheduled job and no `gh api` call — the message is
+built from what GitHub delivered. The only credential the notifier receives is
+the Telegram bot token and chat id, passed as environment variables and never
+printed.
+
+The complete notify surface is:
+
+| Event | Actions |
+| --- | --- |
+| `pull_request` | `opened`, `reopened`, `ready_for_review`, `review_requested`, `closed` |
+| `issues` | `opened`, `reopened`, `closed`, `labeled` |
+| `issue_comment` | `created` |
+| `pull_request_review` | `submitted` |
+
+The message is built from the event payload alone: repository, event and
+action, object number, title, actor, link, and for a submitted review its state
+(`approved`, `changes_requested` or `commented`). The failure path stays in
+`.github/workflows/ci-notify.yml`, which listens for a finished `CI` or
+`Publish` run; this workflow never reads a run's conclusion, so one merge does
+not produce both messages.
+
+A burst collapses instead of queueing. The `concurrency` group is the
+repository, the issue or pull request number and the event name, with
+`cancel-in-progress: true`: adding five labels sends the fifth, and two comments
+in the same minute send only the newer one. Because the event name is part of
+the key, families do not cancel each other — an `issue_comment` cannot cancel
+the `closed` message that records a merge.
+
+Comments written by automation — `github-actions[bot]`, `renovate[bot]` and
+`dependabot[bot]` — are dropped before sending: they report a tool's own
+bookkeeping and are the noisiest event a repository produces. A bot's pull
+request, issue or review is not dropped; the filter is scoped to comments. When
+the secrets are absent (any fork) the script prints one line and exits zero,
+for the same reason the failure notifier does.
+
+GitHub documents a default-branch requirement for the `issues` and
+`issue_comment` triggers, as it does for `workflow_run`: until this file exists
+on `master`, issue and comment activity announces nothing. The pull request and
+review triggers use the pull request's own definition.
+
+GitHub exposes no workflow trigger for Projects v2 changes. Moving a card
+between columns or editing a field therefore notifies nobody; the table above
+is the complete boundary, and no schedule or poller fills the gap — the
+workflow only ever reacts to a payload GitHub sent it. Anything not in the
+table is silent in the same way: a `synchronize` push, an issue edit or a draft
+review has to produce one of the listed events before it is announced.
+
+`scripts/tests/collab-notify-test.sh` pins this wiring offline. It parses the
+workflow, checks the triggers and concurrency key, runs the notifier against a
+fake `curl`, and proves a title with spaces, a newline and an ampersand arrives
+URL-encoded as one field with no token in the payload or the output.
+
 ## Related
 
 - [Deployment and Secrets](deployment-secrets.md) — how the payloads are rendered outside CI.
