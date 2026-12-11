@@ -67,8 +67,10 @@
 	# would also rewrite the 413 from the body limit above, hiding a rejection
 	# behind a 503 that says the opposite (the service is up, the request was too
 	# large). The body is fixed text: whatever sits upstream is our business, not
-	# the caller's.
+	# the caller's. This hop speaks HTTP behind the TLS terminator, so the header
+	# is passed through to the access host rather than seen by the browser here.
 	handle_errors 502 503 504 {
+		header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		respond "service temporarily unavailable" 503
 	}
 }

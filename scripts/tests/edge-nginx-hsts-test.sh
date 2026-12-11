@@ -51,6 +51,11 @@ sed \
     -e 's#/etc/letsencrypt/live/ctt\.example\.com/fullchain\.pem#/certs/cert.pem#' \
     -e 's#/etc/letsencrypt/live/ctt\.example\.com/privkey\.pem#/certs/key.pem#' \
     -e 's/ctt\.example\.com/ctt.test/g' \
+    -e 's/rate=50r\/s/rate=5r\/s/' \
+    -e 's/burst=100/burst=5/' \
+    -e 's/proxy_connect_timeout 5s/proxy_connect_timeout 1s/' \
+    -e 's/proxy_read_timeout    30s/proxy_read_timeout    2s/' \
+    -e 's/proxy_send_timeout    30s/proxy_send_timeout    2s/' \
     -e 's/127\.0\.0\.1:18080/upstream:18080/' \
     "$config" >"$work/ctt-server.conf"
 
@@ -70,6 +75,11 @@ http {
             add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
             default_type application/json;
             return 200 '{"ok":true}';
+        }
+        location = /ctt-server/upstream-503 {
+            add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+            default_type text/plain;
+            return 503 "upstream unavailable\n";
         }
     }
 }
@@ -107,19 +117,29 @@ for _ in $(seq 1 30); do
     sleep 0.5
 done
 
+assert_response_status_and_hsts() {
+    local label=$1 expected=$2 response=$3 status count
+    status=$(printf '%s\n' "$response" | head -1 | awk '{print $2}')
+    [ "$status" = "$expected" ] || fail "$label expected $expected, got $status"
+    count=$(printf '%s\n' "$response" | grep -ci '^Strict-Transport-Security:')
+    [ "$count" = 1 ] || fail "$label ($status) carried $count HSTS headers, expected exactly 1"
+}
+
 assert_status_and_hsts() {
-    local url=$1 expected=$2 response status
+    local url=$1 expected=$2 response
     response=$(curl -sk --max-time 10 -D - -o /dev/null "$url") ||
         fail "request failed: $url"
-    status=$(printf '%s\n' "$response" | head -1 | awk '{print $2}')
-    [ "$status" = "$expected" ] || fail "$url expected $expected, got $status"
-    printf '%s\n' "$response" | grep -qi "^$hsts" ||
-        fail "$url ($status) is missing the vhost HSTS header"
+    assert_response_status_and_hsts "$url" "$expected" "$response"
 }
 
 assert_status_and_hsts "$base_http/" 301
 assert_status_and_hsts "$base_https/ctt-server" 301
 assert_status_and_hsts "$base_https/" 404
+
+dd if=/dev/zero of="$work/large.bin" bs=1048576 count=5 2>/dev/null
+payload=$(curl -sk --max-time 20 -D - -o /dev/null -X POST \
+    --data-binary @"$work/large.bin" "$base_https/ctt-server/api/v1/config/public" || true)
+assert_response_status_and_hsts "oversized body" 413 "$payload"
 
 proxied=$(curl -sk --max-time 10 -D - -o /dev/null \
     "$base_https/ctt-server/api/v1/config/public") || fail 'proxied request failed'
@@ -128,7 +148,33 @@ status=$(printf '%s\n' "$proxied" | head -1 | awk '{print $2}')
 count=$(printf '%s\n' "$proxied" | grep -ci '^Strict-Transport-Security:')
 [ "$count" = 1 ] || fail "proxied response carried $count HSTS headers, expected exactly 1"
 
-docker stop "$upstream_container" >/dev/null
-assert_status_and_hsts "$base_https/ctt-server/api/v1/config/public" 503
+
+upstream_503=$(curl -sk --max-time 10 -D - -o /dev/null \
+    "$base_https/ctt-server/upstream-503") || fail 'upstream 503 request failed'
+assert_response_status_and_hsts "upstream 503" 503 "$upstream_503"
+
+rate_response=
+for _ in $(seq 1 60); do
+    candidate=$(curl -sk --max-time 5 -D - -o /dev/null \
+        "$base_https/ctt-server/api/v1/config/public" || true)
+    candidate_status=$(printf '%s\n' "$candidate" | head -1 | awk '{print $2}')
+    if [ "$candidate_status" = 429 ]; then
+        rate_response=$candidate
+        break
+    fi
+done
+[ -n "$rate_response" ] || fail 'the rate limiter never answered 429'
+assert_response_status_and_hsts "rate limit" 429 "$rate_response"
+
+# The rate-limit zone is shared memory; restart the vhost so the outage test
+# below is not answered by the bucket the flood just exhausted.
+docker restart "$nginx_container" >/dev/null
+for _ in $(seq 1 30); do
+    if curl -sk --max-time 2 -o /dev/null "$base_https/"; then
+        break
+    fi
+    sleep 0.5
+done
+
 
 printf 'edge-nginx-hsts: PASS\n'

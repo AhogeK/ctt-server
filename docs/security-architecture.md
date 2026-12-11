@@ -442,7 +442,7 @@ CORS is configured via `SecurityProperties.Cors` and applied to all `/api/**` en
 | `allowedOrigins`        | `http://localhost:5173` (dev); the exact deployed origin in production (`https://ctt.ahogek.com`) |
 | `allowedOriginPatterns` | the same exact origins; no wildcard, subdomain pattern or path |
 | `allowedMethods`        | GET, POST, PUT, DELETE, PATCH, OPTIONS                        |
-| `allowedHeaders`        | Authorization, Content-Type, X-Requested-With, Accept, Origin |
+| `allowedHeaders`        | Authorization, Content-Type, X-Requested-With, Accept, Origin, X-XSRF-TOKEN |
 | `exposedHeaders`        | Authorization                                                 |
 | `allowCredentials`      | true                                                          |
 | `maxAge`                | 3600 seconds (1 hour)                                         |
@@ -505,9 +505,11 @@ All responses include the following security headers, configured in `SecurityCon
 
 **HSTS at the edge.** The application emits `Strict-Transport-Security` on its own responses. The
 access-host vhost also states the same policy on responses nginx generates itself — the 80→443
-redirect, the `/ctt-server` context-root redirect, the reserved root 404 and the maintenance 503 —
-and deliberately not on proxied `/ctt-server/` responses, where the application's header is already
-present. Exactly one header reaches the browser per response.
+redirect, the `/ctt-server` context-root redirect, the reserved root 404, the maintenance 503, and
+the 413/429 from its body and rate limits — and passes an upstream 503 through with the header its
+hop already states. It deliberately does not add the header to other proxied `/ctt-server/`
+responses, where the application's header is already present. Exactly one header reaches the
+browser per response.
 
 ### CSP Configuration
 

@@ -114,7 +114,8 @@ request through the edge and read `clientIp` in the application log, then repeat
 after any change to the edge, the tunnel or the firewall.
 
 The access-host vhost states HSTS on the responses it generates itself (the 301 redirects, the root
-404 and the maintenance 503) and leaves proxied API responses to the application, so the browser
+404, the maintenance 503, and the 413/429 from its body and rate limits), passes an upstream 503
+through with its header, and leaves other proxied API responses to the application, so the browser
 sees exactly one header per response. The placement is described in `deploy/edge/README.md` and
 exercised by `scripts/tests/edge-nginx-hsts-test.sh`.
 

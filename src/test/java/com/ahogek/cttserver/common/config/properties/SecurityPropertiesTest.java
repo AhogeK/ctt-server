@@ -259,6 +259,17 @@ class SecurityPropertiesTest {
     }
 
     @Nested
+    @DisplayName("CorsProperties Binding Tests")
+    class CorsPropertiesTests {
+
+        @Test
+        @DisplayName("should allow the double-submit header in cross-origin requests")
+        void shouldAllowXsrfHeader_whenCorsIsConfigured() {
+            assertThat(securityProperties.cors().allowedHeaders()).contains("X-XSRF-TOKEN");
+        }
+    }
+
+    @Nested
     @DisplayName("CookieProperties Binding Tests")
     class CookiePropertiesTests {
 
