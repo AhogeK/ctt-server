@@ -103,6 +103,11 @@ ctt:
       # example.com placeholder.
       allowed-origins: ${CORS_ALLOWED_ORIGINS:${FRONTEND_BASE_URL}}
       allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:${FRONTEND_BASE_URL}}
+    cookie:
+      # The browser matches this path against the full request URL, which starts with the
+      # servlet context path. Derive it here so a stale environment override cannot leave the
+      # refresh cookie scoped to a path the browser never calls.
+      refresh-token-path: "${server.servlet.context-path}/api/v1/auth/refresh"
     oauth:
       frontend-url: ${FRONTEND_BASE_URL}
 

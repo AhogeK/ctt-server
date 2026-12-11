@@ -22,8 +22,10 @@ import io.micrometer.observation.ObservationRegistry;
 /**
  * Service for verifying hCaptcha tokens via the hCaptcha verification API.
  *
- * <p>Verifies captcha tokens submitted by users during registration or password reset to prevent
- * automated bot attacks. Gracefully degrades when hCaptcha is not configured (site-key is blank).
+ * <p>Verifies captcha tokens submitted by users during registration, login and password reset to
+ * prevent automated bot attacks. The blank default is for development, local and test runs; a
+ * production instance refuses to start with a blank or published test pair (see {@code
+ * ProductionConfigurationGuard}).
  *
  * <p>The client is built with the application's {@link ObservationRegistry} so the call is
  * observed: it becomes a client span and carries the current {@code traceparent}, which is what
@@ -59,7 +61,8 @@ public class CaptchaService {
      * Verifies an hCaptcha token against the hCaptcha verification API.
      *
      * <p>If hCaptcha is not configured (site-key is blank), verification is skipped with a warning
-     * log. This allows the application to function without captcha in development environments.
+     * log. The skip is a non-production convenience: the production configuration guard rejects a
+     * blank or published test pair before the instance starts.
      *
      * @param token the hCaptcha response token from the frontend widget
      * @throws ValidationException if the token is null/blank or verification fails

@@ -6,6 +6,16 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 script="$root/scripts/check-deployment-facts.sh"
 checks=0
 failures=0
+# `git --git-dir` only replaces the git directory: GIT_INDEX_FILE, GIT_COMMON_DIR,
+# GIT_NAMESPACE and the object directories still come from the environment a git
+# hook exports for the checkout it runs in, and they would point the fixture
+# repositories below at the invoking worktree. Unset all seven before any
+# repository is touched.
+sanitize_git_env() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_NAMESPACE \
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+}
+sanitize_git_env
 
 pass() { checks=$((checks + 1)); }
 fail_case() {
@@ -177,20 +187,107 @@ assert_reports 'camelCase chatId is reported' "$chat_ids" 'chat-id' 3
 assert_reports 'negative chat-id is reported' "$chat_ids" 'chat-id' 4
 assert_not_contains 'numeric chat ID values are never printed' "$output" "$bad_chat"
 
+# Build the throwaway repository the gate probe runs in. git's command line only
+# replaces --git-dir and --work-tree, so the sanitizer runs here too and the
+# fixture proves it is the repository that received the writes. The optional
+# keep-git-env mode exists only for the mutation proof below.
+make_fixture_repo() {
+  local repo=$1 mode=${2:-} repo_git
+  repo_git="$repo/.git"
+  [ "$mode" = keep-git-env ] || sanitize_git_env
+  mkdir -p "$repo/scripts"
+  cp "$script" "$repo/scripts/check-deployment-facts.sh"
+  git --git-dir="$repo_git" --work-tree="$repo" init -q
+  if [ "$(git --git-dir="$repo_git" --work-tree="$repo" rev-parse --absolute-git-dir)" != "$(cd "$repo" && pwd -P)/.git" ]; then
+    printf 'FAIL: %s is not the repository the fixture writes to\n' "$repo" >&2
+    exit 1
+  fi
+  git --git-dir="$repo_git" --work-tree="$repo" config --local user.email test@example.invalid
+  git --git-dir="$repo_git" --work-tree="$repo" config --local user.name test
+  printf 'safe\n' >"$repo/tracked.txt"
+  printf 'sentinel\n' >"$repo/fixture-sentinel.txt"
+  git --git-dir="$repo_git" --work-tree="$repo" add -- tracked.txt fixture-sentinel.txt scripts/check-deployment-facts.sh
+  git --git-dir="$repo_git" --work-tree="$repo" commit -qm base
+}
+
 repo="$fixture/clean-repo"
-repo_git="$repo/.git"
-mkdir -p "$repo/scripts"
-cp "$script" "$repo/scripts/check-deployment-facts.sh"
-git --git-dir="$repo_git" --work-tree="$repo" init -q
-git --git-dir="$repo_git" --work-tree="$repo" config --local user.email test@example.invalid
-git --git-dir="$repo_git" --work-tree="$repo" config --local user.name test
-printf 'safe\n' >"$repo/tracked.txt"
-git --git-dir="$repo_git" --work-tree="$repo" add -- tracked.txt scripts/check-deployment-facts.sh
-git --git-dir="$repo_git" --work-tree="$repo" commit -qm base
+make_fixture_repo "$repo"
 if output=$(cd "$repo" && ./scripts/check-deployment-facts.sh --base HEAD 2>&1); then
   pass
 else
   fail_case 'clean repo with no untracked files passes' "$output"
+fi
+
+# A git hook exports its repository's environment for the checkout it judges.
+# `git --git-dir` does not undo GIT_INDEX_FILE and its companions, so with every
+# redirection variable pointed at this worktree the fixture still has to leave
+# both HEAD and the worktree untouched.
+invoking_git_dir=$(git -C "$root" rev-parse --absolute-git-dir)
+invoking_common_dir=$(git -C "$root" rev-parse --git-common-dir)
+case $invoking_common_dir in
+  /*) ;;
+  *) invoking_common_dir="$root/$invoking_common_dir" ;;
+esac
+head_before=$(git -C "$root" rev-parse HEAD)
+status_before=$(git -C "$root" status --porcelain)
+export GIT_DIR="$invoking_git_dir" \
+  GIT_WORK_TREE="$root" \
+  GIT_INDEX_FILE="$invoking_git_dir/index" \
+  GIT_COMMON_DIR="$invoking_common_dir" \
+  GIT_NAMESPACE=deployment-facts-regression \
+  GIT_OBJECT_DIRECTORY="$invoking_common_dir/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$invoking_common_dir/objects"
+make_fixture_repo "$fixture/regression-repo"
+if output=$(cd "$fixture/regression-repo" && ./scripts/check-deployment-facts.sh --base HEAD 2>&1); then
+  pass
+else
+  fail_case 'an exported repository environment does not break the gate probe' "$output"
+fi
+sanitize_git_env
+if [ "$(git -C "$root" rev-parse HEAD)" = "$head_before" ]; then
+  pass
+else
+  fail_case 'the fixture committed into the invoking worktree' 'HEAD moved'
+fi
+if [ "$(git -C "$root" status --porcelain)" = "$status_before" ]; then
+  pass
+else
+  fail_case 'the fixture changed the invoking worktree' 'git status differs'
+fi
+
+# Mutation proof: skipping the sanitizer with the same variables pointed at a
+# disposable checkout must leak the fixture into that checkout, which is what
+# turns the regression above red when the sanitizer is removed. The decoy keeps
+# the unsanitized run away from the invoking worktree.
+decoy="$fixture/decoy-checkout"
+mkdir -p "$decoy"
+git --git-dir="$decoy/.git" --work-tree="$decoy" init -q
+git --git-dir="$decoy/.git" --work-tree="$decoy" config --local user.email test@example.invalid
+git --git-dir="$decoy/.git" --work-tree="$decoy" config --local user.name test
+printf 'decoy\n' >"$decoy/decoy.txt"
+git --git-dir="$decoy/.git" --work-tree="$decoy" add -- decoy.txt
+git --git-dir="$decoy/.git" --work-tree="$decoy" commit -qm base
+decoy_git_dir=$(git --git-dir="$decoy/.git" --work-tree="$decoy" rev-parse --absolute-git-dir)
+decoy_common_dir=$(git --git-dir="$decoy/.git" --work-tree="$decoy" rev-parse --git-common-dir)
+case $decoy_common_dir in
+  /*) ;;
+  *) decoy_common_dir="$decoy/$decoy_common_dir" ;;
+esac
+decoy_files_before=$(git -C "$decoy" ls-files)
+(
+  export GIT_DIR="$decoy_git_dir" \
+    GIT_WORK_TREE="$decoy" \
+    GIT_INDEX_FILE="$decoy_git_dir/index" \
+    GIT_COMMON_DIR="$decoy_common_dir" \
+    GIT_NAMESPACE=deployment-facts-mutation \
+    GIT_OBJECT_DIRECTORY="$decoy_common_dir/objects" \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES="$decoy_common_dir/objects"
+  make_fixture_repo "$fixture/mutation-repo" keep-git-env
+)
+if [ "$(git -C "$decoy" ls-files)" = "$decoy_files_before" ]; then
+  fail_case 'the unsanitized fixture leaks into the exported checkout' 'the decoy index stayed clean'
+else
+  pass
 fi
 
 if "$script" --help >/dev/null 2>&1; then pass; else fail_case 'help exits 0' 'non-zero'; fi

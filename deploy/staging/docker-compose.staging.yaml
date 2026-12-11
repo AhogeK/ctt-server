@@ -80,9 +80,9 @@ services:
       <<: *app-staging-env
       SERVER_PORT: "28081"
       APP_PORT: "28081"
-      MANAGEMENT_PORT: "8181"
+      MANAGEMENT_PORT: "28181"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8181/actuator/health/readiness || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:28181/actuator/health/readiness || exit 1"]
 
   app-green:
     container_name: ctt-stg-app-green
@@ -90,9 +90,9 @@ services:
       <<: *app-staging-env
       SERVER_PORT: "28082"
       APP_PORT: "28082"
-      MANAGEMENT_PORT: "8182"
+      MANAGEMENT_PORT: "28182"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8182/actuator/health/readiness || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:28182/actuator/health/readiness || exit 1"]
 
   # --- the edge ---------------------------------------------------------
   # Its site block, admin port and public port come from
