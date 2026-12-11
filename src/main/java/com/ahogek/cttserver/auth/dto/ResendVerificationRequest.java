@@ -12,6 +12,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *
  * <p>Immutable record with Jakarta Validation annotations for input validation.
  *
+ * @param email the email address to resend verification to
+ * @param captchaToken optional hCaptcha verification token; required when hCaptcha is configured
  * @author AhogeK [ahogek@gmail.com]
  * @since 2026-03-22
  */
@@ -22,7 +24,12 @@ public record ResendVerificationRequest(
                         example = "unverified@example.com")
                 @NotBlank(message = ValidationConstants.MSG_NOT_BLANK)
                 @Email(message = ValidationConstants.MSG_EMAIL_INVALID)
-                String email) {
+                String email,
+        @Schema(
+                        description =
+                                "hCaptcha verification token; required when hCaptcha is configured",
+                        example = "10000000-ffff-ffff-ffff-000000000001")
+                String captchaToken) {
 
     /**
      * Compact constructor for normalization.
