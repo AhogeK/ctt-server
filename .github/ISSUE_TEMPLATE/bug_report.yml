@@ -1,0 +1,83 @@
+name: Bug report
+description: Report a reproducible defect with evidence
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: describe the symptom in plain language, for example `Readiness endpoint hangs when Postgres stops`.
+        Keep the report evidence-first. Remove credentials, tokens, host addresses, personal data and private paths from logs before pasting.
+        Area and priority selections are triage input; maintainers apply the matching `area:*` and `priority:*` labels.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is broken, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: The behavior you expected, including the probe, endpoint or command result that defines correct.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: The behavior you observed. Include the exact failing command or request and how often it reproduces.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Logs, probe output, stack traces, commit or image digest, and relevant configuration with secrets removed.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Optional numbered steps, from a clean checkout or deployment, that reproduce the defect.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Area selection for triage. Maintainers apply the matching `area:*` label when it fits.
+      options:
+        - Triage later (no area label)
+        - area:actuator
+        - area:deploy
+      multiple: false
+    validations:
+      required: false
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Priority selection for triage. Maintainers apply the matching `priority:*` label and may override it.
+      options:
+        - Triage later (no priority label)
+        - priority:high
+        - priority:medium
+        - priority:low
+      multiple: false
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed credentials, tokens, host addresses, personal data and private paths from the evidence.
+          required: true

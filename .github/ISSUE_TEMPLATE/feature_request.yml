@@ -1,0 +1,39 @@
+name: Feature request
+description: Propose a capability or change with a concrete verification path
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: describe the need in plain language. Do not use Conventional Commit prefixes such as `feat(scope):`.
+
+        Do not include credentials, tokens, host addresses, personal data or private paths.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: The requested capability in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: The operational or user problem behind the request, who is affected, and the current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-behavior
+    attributes:
+      label: Proposed behavior
+      description: What should happen, including inputs, outputs, configuration and failure behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: How we will know it works - commands, tests, probe output or an observable outcome.
+    validations:
+      required: true
