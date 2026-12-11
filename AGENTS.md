@@ -102,6 +102,7 @@
 - 业务指标固定前缀与标签预算，耗时只发直方图分桶，gauge 失败返回 NaN，告警用 `metric != metric`。追踪单一 trace id 来源，W3C traceparent，parent-based 采样，生产拒绝关闭导出。
 - 观测栈整目录挂载、保留期写在执行配置；验收看 `probe_success`、Tempo span、Loki 日志。面板规则同源，告警按 blast radius 分级，先查上游原生能力。
 - 迁移：已应用 init 不改；破坏性变更下一版 contract；两道迁移门按 runbook 口径。
+- **负载任务互斥**：P5.1 nightly 与 P5.2 cutover/load 必须共享同一把主机锁（如 `/run/ctt-load.lock`）；同一窗口只允许一个 load/release，忙时跳过或显式 RED，不得并发。夜间的 `Persistent=true` 追赶、手动 release 与故障演练都要先检查锁和当前 load 进程；任何并发结果不得作为验收证据。
 
 ## 7. Agent 边界与资源清理（R19/R20/R21/R24/R31）
 
