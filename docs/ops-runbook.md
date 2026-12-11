@@ -832,13 +832,22 @@ injects a fault. Run one named drill with `--confirm` for a real execution.
 
 | Drill | Script | Scope and guard | Evidence |
 | --- | --- | --- | --- |
-| stop database | `scripts/drills/stop-db.sh` | local or staging stack; per-stack container allow-list and Compose project label; production project refused | `.omp/acceptance/p5-3/stop-db/<UTC-ISO8601>-<pid>/` |
-| stop Redis | `scripts/drills/stop-redis.sh` | same stack guards; never the shared production instance | `.omp/acceptance/p5-3/stop-redis/<UTC-ISO8601>-<pid>/` |
-| kill the application | `scripts/drills/kill-app.sh` | one named application container from the stack allow-list | `.omp/acceptance/p5-3/kill-app/<UTC-ISO8601>-<pid>/` |
+| stop database | `scripts/drills/stop-db.sh` | local or staging stack; per-stack container allow-list and Compose project label; production project refused; red unless readiness reports `503 OUT_OF_SERVICE` | `.omp/acceptance/p5-3/stop-db/<UTC-ISO8601>-<pid>/` |
+| stop Redis | `scripts/drills/stop-redis.sh` | same stack guards; never the shared production instance; red unless readiness reports `503 OUT_OF_SERVICE` | `.omp/acceptance/p5-3/stop-redis/<UTC-ISO8601>-<pid>/` |
+| kill the application | `scripts/drills/kill-app.sh` | one named application container from the stack allow-list; SIGKILL the main host process through local root, passwordless sudo, or `--remote-sudo-host`/`--remote-sudo-pane`; `docker kill` is a manual stop and is never accepted as restart-policy proof | `.omp/acceptance/p5-3/kill-app/<UTC-ISO8601>-<pid>/` |
 | fill the disk | `scripts/drills/disk-full.sh` | bounded 32 MiB loopback ext4 image; never the host root filesystem | `.omp/acceptance/p5-3/disk-full/<UTC-ISO8601>-<pid>/` |
 | stall the outbox | `scripts/drills/outbox-stuck.sh` | local or staging with the sandbox SMTP host; no real recipients | `.omp/acceptance/p5-3/outbox-stuck/<UTC-ISO8601>-<pid>/` |
 | disconnect `frpc` | `scripts/drills/frpc-disconnect.sh` | real public outage, not isolated; host-only; requires `--allow-host-tunnel` and `--public-url`; announce a window and run it on the deployment host, never a subagent | `.omp/acceptance/p5-3/frpc-disconnect/<UTC-ISO8601>-<pid>/` |
 
+
+`kill-app` proves the Compose restart policy only when SIGKILL reaches the
+application's main process on the Docker host: `docker kill` is a manual stop in
+Docker, so the policy intentionally does not act. The drill checks that the host
+receiving the signal is the Docker engine reported by `docker info`. Without a
+safe host path — local root, passwordless sudo, or the tmux-pane sudo bridge in
+`scripts/remote-sudo.sh` selected with `--remote-sudo-host`/`--remote-sudo-pane`
+— it records `BLOCKED` (exit `6`) and touches nothing. A blocked run is not
+proof of restart recovery.
 `frpc-disconnect` is not isolated. It stops the client that carries every public
 endpoint, so it is a real outage: announce a window, run it on the deployment
 host, and treat `--allow-host-tunnel` as the acknowledgement that the outage is
@@ -859,6 +868,7 @@ and touches nothing. The exit contract is:
 | `3` | isolation guard refused; nothing was touched |
 | `4` | timeout or interruption |
 | `5` | injection happened but recovery or cleanup did not finish; operator action is required |
+| `6` | blocked: no safe host SIGKILL path; nothing was touched, so the drill proves nothing |
 
 `scripts/drills/verify.sh` checks the harness itself; `deploy/drills/drills.conf`
 holds the defaults, and `--evidence-dir` or `CTT_DRILL_EVIDENCE_ROOT` moves the
@@ -867,6 +877,11 @@ evidence root. Each real run writes `evidence.md` and `logs/` under its
 the guard results, the before/injection/observation/recovery measurements and
 the verdict. A green dry-run is not a drill result, and a recorded plan is not
 an exercised fault: keep both distinctions when reporting.
+
+`verify.sh` mutates the verdict inputs as well: a readiness probe that never
+reports `503` during the outage, a failing liveness, and a host SIGKILL that the
+restart policy does not recover must all turn red, and a blocked `kill-app` must
+issue no command.
 
 The long forms are [Recovering a dropped tunnel](#recovering-a-dropped-tunnel),
 [Deploying a signed image](#deploying-a-signed-image),

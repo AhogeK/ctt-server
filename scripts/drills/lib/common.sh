@@ -19,6 +19,7 @@ DRILL_EXIT_USAGE=2
 DRILL_EXIT_GUARD=3
 DRILL_EXIT_TIMEOUT=4
 DRILL_EXIT_RECOVERY=5
+DRILL_EXIT_BLOCKED=6
 
 drill_init() {
   DRILL_NAME=${1:?drill name is required}
@@ -152,6 +153,16 @@ drill_parse_common_args() {
     '' | *[!0-9]*) drill_usage_error "--timeout needs a positive integer" ;;
   esac
   [ "$DRILL_TIMEOUT" -gt 0 ] || drill_usage_error "--timeout needs a positive integer"
+}
+
+# Refuse a non-numeric or zero tunable before a comparison or a sleep depends
+# on it. The message names the variable so the operator can fix the source.
+drill_require_positive_integer() {
+  local name=$1 value=$2
+  case "$value" in
+    '' | *[!0-9]*) drill_usage_error "$name must be a positive integer" ;;
+  esac
+  [ "$value" -gt 0 ] || drill_usage_error "$name must be a positive integer"
 }
 
 # Refuse every target that is not one of the two disposable stacks. The check

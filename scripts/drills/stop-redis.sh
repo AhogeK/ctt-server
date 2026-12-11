@@ -30,6 +30,7 @@ if [ ${#DRILL_EXTRA_ARGS[@]} -gt 0 ]; then
   drill_usage_error "unexpected argument '${DRILL_EXTRA_ARGS[0]}'"
 fi
 drill_resolve_stack
+drill_require_positive_integer DRILL_LIVENESS_DOWN_TIMEOUT "$DRILL_LIVENESS_DOWN_TIMEOUT"
 
 app_plan=${DRILL_APP_CONTAINER:-"<auto among: $DRILL_APP_CANDIDATES>"}
 
@@ -100,15 +101,24 @@ fi
 
 drill_step "observation: readiness degrades, liveness and process survive"
 observation_rc=0
-if ! wait_http "readiness-redis-down" "$DRILL_APP_READINESS_URL" "$DRILL_READINESS_DOWN_TIMEOUT" \
-  503 'OUT_OF_SERVICE'; then
+wait_http "readiness-redis-down" "$DRILL_APP_READINESS_URL" "$DRILL_READINESS_DOWN_TIMEOUT" \
+  503 'OUT_OF_SERVICE' || {
   observation_rc=$?
-fi
-if ! wait_http "liveness-redis-down" "$DRILL_APP_LIVENESS_URL" 30 200 '"status":"UP"'; then
-  [ "$observation_rc" -ne 0 ] || observation_rc=$?
-fi
-if ! wait_http "api-redis-down" "$DRILL_APP_API_URL" 30 200 ''; then
-  [ "$observation_rc" -ne 0 ] || observation_rc=$?
+  drill_record "RED: readiness did not report HTTP 503 OUT_OF_SERVICE while Redis was down"
+}
+wait_http "liveness-redis-down" "$DRILL_APP_LIVENESS_URL" "$DRILL_LIVENESS_DOWN_TIMEOUT" \
+  200 '"status":"UP"' || {
+  probe_rc=$?
+  [ "$observation_rc" -ne 0 ] || observation_rc=$probe_rc
+  drill_record "RED: liveness did not stay HTTP 200 UP while Redis was down"
+}
+wait_http "api-redis-down" "$DRILL_APP_API_URL" "$DRILL_LIVENESS_DOWN_TIMEOUT" 200 '' || {
+  probe_rc=$?
+  [ "$observation_rc" -ne 0 ] || observation_rc=$probe_rc
+  drill_record "RED: the public endpoint did not stay HTTP 200 during the outage"
+}
+if [ "$observation_rc" -eq 0 ]; then
+  drill_record "- confirmed: readiness 503 OUT_OF_SERVICE, liveness 200 UP, public endpoint 200"
 fi
 
 if ! container_running "$DRILL_APP"; then
@@ -144,7 +154,7 @@ fi
 if [ "$recovery_rc" -ne 0 ]; then
   drill_finish "$DRILL_EXIT_RECOVERY" RED "redis recovery incomplete; start $DRILL_REDIS_CONTAINER manually"
 elif [ "$observation_rc" -ne 0 ]; then
-  drill_finish "$observation_rc" RED "expected degraded readiness was not observed; see logs"
+  drill_finish "$observation_rc" RED "readiness never reported 503 OUT_OF_SERVICE; degraded readiness was not proven; see logs"
 else
   drill_finish 0 green "readiness 503 OUT_OF_SERVICE, liveness 200 UP, process served during the outage, readiness restored"
 fi
