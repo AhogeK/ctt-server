@@ -51,11 +51,12 @@
 # they go to warmup.tsv and are not p95-judged. samples.tsv and the p95 gate
 # begin at the edge reload.
 #
-# PASS also requires real window coverage: at least one observation sample and
-# a release that ran for the requested observation window. A final sample is
-# taken after the release returns and judged for breaches, but it is kept in
-# final-sample.tsv and never counts as window coverage. samples.tsv holds only
-# the samples taken while the window was open.
+# PASS also requires real window coverage: at least one post-switch sample and
+# a post-switch window from the release's switch marker epoch of at least the
+# requested observation. Preparation, including a long warmup, does not count.
+# A final sample is taken after the release returns and judged for breaches,
+# but it is kept in final-sample.tsv and never counts as window coverage.
+# samples.tsv holds only the samples taken while the window was open.
 #
 # Evidence is written under .omp/acceptance/p5-2/runs/<UTC>/ (or --out-dir):
 # environment.txt, queries.txt, warmup.tsv, baseline.tsv, samples.tsv,
@@ -563,6 +564,7 @@ p95_limit_s=''
 p95_limit_ms=''
 baseline_count=0
 final_elapsed=0
+release_elapsed=0
 
 add_reason() {
   [ -n "${1:-}" ] || return 0
@@ -766,8 +768,9 @@ observation_loop() {
       sample_breaches
       sample_row "$samples_tsv" "$elapsed"
     else
-      # Preparation: the old colour is serving and the new one is being
-      # warmed. Keep the sample for diagnosis, but p95 has no serving meaning.
+      # Preparation: the edge may still be on the old colour, or temporarily
+      # on the target while it is warmed. Keep the sample for diagnosis, but
+      # p95 has no serving meaning yet.
       p95_enforced=0
       sample_breaches
       sample_row "$warmup_tsv" "$elapsed"
@@ -805,6 +808,7 @@ write_environment() {
     printf 'baseline_s=%s\n' "$baseline"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
     printf 'window_elapsed_s=%s\n' "$final_elapsed"
+    printf 'release_elapsed_s=%s\n' "$release_elapsed"
     printf 'sample_interval_s=%s\n' "$sample_interval"
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
@@ -848,6 +852,7 @@ write_verdict() {
     printf 'colour=%s\n' "$colour"
     printf 'preparation_allowance_s=%s\n' "$prep_allowance"
     printf 'window_elapsed_s=%s\n' "$final_elapsed"
+    printf 'release_elapsed_s=%s\n' "$release_elapsed"
     printf 'baseline_samples=%s\n' "$baseline_count"
     printf 'baseline_p95_ms=%s\n' "${baseline_p95_ms:-unmeasured}"
     printf 'p95_limit_ms=%s\n' "${p95_limit_ms:-unmeasured}"
@@ -1060,14 +1065,27 @@ sampler_pid=$!
 release_status=${PIPESTATUS[0]}
 stop_sampler
 
-# The release returns after its own window. Take one more sample so a breach
-# in the last seconds is judged instead of falling between two ticks.
+# The release returns after its own window. Judge coverage from the switch
+# marker epoch, not from the start of a long preparation phase: a warmup that
+# ran for minutes does not make a truncated post-switch window look complete.
+end_epoch=$(date +%s)
+release_elapsed=$(( end_epoch - obs_start ))
+if [ -e "$switch_marker" ]; then
+  switch_epoch=$(cat "$switch_marker" 2>/dev/null || printf '%s' "$end_epoch")
+  case "$switch_epoch" in '' | *[!0-9]*) switch_epoch=$end_epoch ;; esac
+  final_elapsed=$(( end_epoch - switch_epoch ))
+  [ "$final_elapsed" -ge 0 ] || final_elapsed=0
+else
+  final_elapsed=0
+fi
+
+# Take one more sample so a breach in the last seconds is judged instead of
+# falling between two ticks.
 if [ -e "$switch_marker" ]; then
   p95_enforced=1
 else
   p95_enforced=0
 fi
-final_elapsed=$(( $(date +%s) - obs_start ))
 collect_sample
 sample_breaches
 sample_row "$final_tsv" "$final_elapsed"

@@ -31,7 +31,8 @@
 # CTT_RELEASE_WARMUP_SETTLE_S (default 65) so the warmup samples leave the
 # one-minute p95 window before the real switch. The edge is temporarily pointed
 # at the ready target for the warmup and returned to the old colour before the
-# settle. A failed warmup leaves the edge where it was.
+# settle. A failed warmup tries to return the edge; if that switch-back fails,
+# the edge stays on the target and the release exits with a restore message.
 #
 # A caller that needs to judge the new colour's window can set
 # CTT_RELEASE_SWITCH_MARKER to a path; the release writes the switch epoch
@@ -277,7 +278,7 @@ if [ "$rollback" -eq 0 ]; then
     if [ "$warmup_status" -ne 0 ]; then
       if [ -n "$current" ]; then
         if ! "$(dirname "$0")/switch-colour.sh" "$current"; then
-          echo "$target warmup failed and the edge did not return to $current" >&2
+          echo "$target warmup failed and the edge is still on $target; restore $current manually before retrying" >&2
           exit 1
         fi
       fi
@@ -287,7 +288,7 @@ if [ "$rollback" -eq 0 ]; then
     if [ -n "$current" ]; then
       echo "[3/4] edge → $current after warmup"
       if ! "$(dirname "$0")/switch-colour.sh" "$current"; then
-        echo "the edge did not return to $current after warming $target" >&2
+        echo "warmup succeeded but the edge is still on $target; restore $current manually before retrying" >&2
         exit 1
       fi
     fi

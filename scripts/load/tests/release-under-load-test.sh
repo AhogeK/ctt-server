@@ -169,7 +169,21 @@ case "$query" in
     [ -f "${CTT_RELEASE_SWITCH_MARKER:-/nonexistent-switch}" ] && switched=1
     target=0
     case "$query" in *'slot="green"'*) target=1 ;; esac
-    if [ "$target" = 1 ] && [ -n "${FAKE_CURL_P95_TARGET:-}" ]; then
+    missing_target=0
+    if [ "$target" = 1 ] && [ "$switched" = 1 ] &&
+       [ -n "${FAKE_CURL_P95_TARGET_MISSING_FILE:-}" ]; then
+      n=0
+      [ -f "$FAKE_CURL_P95_TARGET_MISSING_FILE" ] &&
+        n=$(cat "$FAKE_CURL_P95_TARGET_MISSING_FILE" 2>/dev/null || printf '0')
+      case "$n" in '' | *[!0-9]*) n=0 ;; esac
+      if [ "$n" -gt 0 ]; then
+        printf '%s' "$((n - 1))" >"$FAKE_CURL_P95_TARGET_MISSING_FILE"
+        missing_target=1
+      fi
+    fi
+    if [ "$missing_target" = 1 ]; then
+      emit MISSING
+    elif [ "$target" = 1 ] && [ -n "${FAKE_CURL_P95_TARGET:-}" ]; then
       emit "$FAKE_CURL_P95_TARGET"
     elif [ "$switched" = 1 ] && [ -n "${FAKE_CURL_P95_POST_SWITCH:-}" ]; then
       emit "$FAKE_CURL_P95_POST_SWITCH"
@@ -232,6 +246,9 @@ printf '%s\n' "${CTT_WARMUP_K6:-}" >"${FAKE_RELEASE_WARMUP_K6_FILE:-/dev/null}"
 printf 'stub release: %s\n' "$*"
 if [ -n "${FAKE_CURL_RELEASE_MARKER:-}" ]; then
   : >"$FAKE_CURL_RELEASE_MARKER"
+fi
+if [ -n "${FAKE_RELEASE_PREP_SLEEP:-}" ]; then
+  sleep "$FAKE_RELEASE_PREP_SLEEP"
 fi
 if [ -n "${CTT_RELEASE_SWITCH_MARKER:-}" ]; then
   if [ -n "${FAKE_RELEASE_SWITCH_AFTER:-}" ]; then
@@ -535,6 +552,32 @@ assert_file_contains 'the combined post-switch p95 is retained as context' \
 assert_file_not_contains 'the judged samples use the target slot only' \
   '500.000' "$out/samples.tsv"
 
+start_case early-marker-short-window
+run_cmd env "${common[@]}" FAKE_RELEASE_PREP_SLEEP=3 FAKE_RELEASE_SLEEP=0 \
+  "$script" green --observe 2 --out-dir "$out" -- --no-jar
+assert_status 'an early marker cannot hide a short post-switch window' 1
+assert_contains 'a short post-switch window is red' 'window_coverage:'
+assert_file_contains 'the evidence records the total release time separately' \
+  'release_elapsed_s=' "$out/environment.txt"
+
+start_case p95-grace-recovers
+p95_missing="$case_dir/p95-missing"
+printf '1' >"$p95_missing"
+run_cmd env "${common[@]}" CTT_CUTOVER_P95_GRACE_S=1 \
+  FAKE_CURL_P95_TARGET=0.040 FAKE_CURL_P95_TARGET_MISSING_FILE="$p95_missing" \
+  FAKE_RELEASE_SLEEP=2 "$script" green --observe 1 --out-dir "$out" -- --no-jar
+assert_status 'a first missing target p95 inside the grace passes' 0
+assert_contains 'the grace recovers to a green window' 'CUTOVER: PASS'
+
+start_case p95-grace-exceeded
+p95_missing="$case_dir/p95-missing"
+printf '100' >"$p95_missing"
+run_cmd env "${common[@]}" CTT_CUTOVER_P95_GRACE_S=1 \
+  FAKE_CURL_P95_TARGET=0.040 FAKE_CURL_P95_TARGET_MISSING_FILE="$p95_missing" \
+  FAKE_RELEASE_SLEEP=4 "$script" green --observe 1 --out-dir "$out" -- --no-jar
+assert_status 'a missing target p95 beyond the grace is red' 1
+assert_contains 'the unavailable target p95 is named' 'p95_unavailable'
+
 # --- p95 units and breaches ----------------------------------------------
 start_case duration-boundary
 run_cmd env "${common[@]}" CTT_LOAD_DURATION=62s CTT_CUTOVER_PREP_ALLOWANCE_S=60 \
@@ -713,6 +756,11 @@ seen=0
 [ -s "${FAKE_WARMUP_LOG:-/nonexistent}" ] && seen=1
 marker=0
 [ -f "${CTT_RELEASE_SWITCH_MARKER:-/nonexistent}" ] && marker=1
+if [ "$1" = blue ] && [ "${FAKE_SWITCH_BACK_FAIL:-0}" = 1 ]; then
+  printf 'switch %s FAILED marker=%s\n' "$1" "$marker" >>"${FAKE_SWITCH_LOG:?}"
+  printf 'switch %s FAILED marker=%s\n' "$1" "$marker" >>"${FAKE_ORDER_LOG:?}"
+  exit 1
+fi
 printf 'switch %s marker=%s warmup_seen=%s\n' "$1" "$marker" "$seen" >>"${FAKE_SWITCH_LOG:?}"
 printf 'switch %s marker=%s\n' "$1" "$marker" >>"${FAKE_ORDER_LOG:?}"
 STUB
@@ -811,6 +859,16 @@ assert_contains 'the failed warmup is named' 'warmup failed'
 assert_file_contains 'a failed warmup restores the old colour' \
   'switch blue marker=0' "$fixture/release-switch.log"
 assert_file_not_contains 'a failed warmup never makes the final switch' \
+  'switch green marker=1' "$fixture/release-switch.log"
+
+reset_release
+run_cmd env "${release_common[@]}" FAKE_WARMUP_EXIT=1 FAKE_SWITCH_BACK_FAIL=1 \
+  "$release_cmd" green --no-build --observe 1
+assert_status 'a failed warmup with a failed switch-back exits non-zero' 1
+assert_contains 'the edge still on the failed target is explicit' 'edge is still on green'
+assert_file_contains 'the failed switch-back is recorded' \
+  'switch blue FAILED' "$fixture/release-switch.log"
+assert_file_not_contains 'no final cutover happens after a failed switch-back' \
   'switch green marker=1' "$fixture/release-switch.log"
 
 reset_release
