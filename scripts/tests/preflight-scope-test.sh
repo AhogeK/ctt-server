@@ -40,6 +40,8 @@ grep -qF 'run "gate wiring" ./scripts/tests/preflight-scope-test.sh' scripts/pre
   fail 'the gate-wiring test is not part of preflight'
 grep -qF 'run "load harness" ./scripts/load/tests/load-harness-test.sh' scripts/preflight.sh ||
   fail 'the load-harness self-test is not part of preflight'
+grep -qF 'run "cutover under load" ./scripts/load/tests/release-under-load-test.sh' scripts/preflight.sh ||
+  fail 'the cutover-under-load self-test is not part of preflight'
 grep -qF 'run "fault drills" ./scripts/drills/verify.sh' scripts/preflight.sh ||
   fail 'the fault-drill self-test is not part of preflight'
 
@@ -117,6 +119,7 @@ probe_run() {
   stub "$repo/scripts/tests/check-deployment-facts-test.sh"
   stub "$repo/scripts/tests/preflight-scope-test.sh"
   stub "$repo/scripts/load/tests/load-harness-test.sh"
+  stub "$repo/scripts/load/tests/release-under-load-test.sh"
   stub "$repo/scripts/drills/verify.sh"
   # A probe under .github/workflows also satisfies the existing boundary and
   # migration scopes; stub those so the case observes only the gate wiring.
@@ -137,6 +140,9 @@ probe_run() {
 
 both_ran() {
   grep -qx 'load-harness-test.sh' "$1" && grep -qx 'verify.sh' "$1"
+  grep -qx 'load-harness-test.sh' "$1" &&
+    grep -qx 'release-under-load-test.sh' "$1" &&
+    grep -qx 'verify.sh' "$1"
 }
 
 expect_both() {
@@ -145,6 +151,7 @@ expect_both() {
     fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
   if ! both_ran "$last_log"; then
     fail "$3: the load harness and fault-drill self-tests did not both run"
+    fail "$3: the load harness, cutover and fault-drill self-tests did not all run"
   fi
 }
 
@@ -154,6 +161,10 @@ expect_neither() {
     fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
   if grep -qx 'load-harness-test.sh' "$last_log" || grep -qx 'verify.sh' "$last_log"; then
     fail "$3: the load harness or fault-drill self-test ran"
+  if grep -qx 'load-harness-test.sh' "$last_log" ||
+    grep -qx 'release-under-load-test.sh' "$last_log" ||
+    grep -qx 'verify.sh' "$last_log"; then
+    fail "$3: a load or fault-drill self-test ran"
   fi
 }
 
@@ -186,6 +197,19 @@ if grep -qx 'verify.sh' "$last_log"; then
 fi
 grep -qx 'load-harness-test.sh' "$last_log" ||
   fail 'deleting the fault-drill command also stopped the load harness'
+grep -qx 'release-under-load-test.sh' "$last_log" ||
+  fail 'deleting the fault-drill command also stopped the cutover test'
+
+mutated_cutover="$fixture/preflight-no-cutover.sh"
+grep -v 'run "cutover under load"' scripts/preflight.sh >"$mutated_cutover"
+chmod +x "$mutated_cutover"
+probe_run "$mutated_cutover" 'scripts/load/probe.txt'
+[ "$last_status" -eq 0 ] || fail "a deleted cutover command broke preflight: $last_status"
+if grep -qx 'release-under-load-test.sh' "$last_log"; then
+  fail 'a deleted cutover command still ran the cutover test'
+fi
+grep -qx 'load-harness-test.sh' "$last_log" ||
+  fail 'deleting the cutover command also stopped the load harness'
 
 # The CI mutations: the same checker must reject a workflow that lost the
 # output or the step, or it would pass on a tree where CI runs nothing.

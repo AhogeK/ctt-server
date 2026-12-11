@@ -23,7 +23,8 @@
 #                    would test the network, not the change, and its failures
 #                    were the ones that blocked a push for no reason.
 #   build inputs     docker build — Dockerfile, context, Gradle wiring
-#   load/drills      ./scripts/load/tests/load-harness-test.sh and
+#   load/drills      ./scripts/load/tests/load-harness-test.sh,
+#                    ./scripts/load/tests/release-under-load-test.sh and
 #                    ./scripts/drills/verify.sh — deterministic self-tests: no
 #                    k6, no Docker, no host mutation
 #   gate wiring      ./scripts/tests/preflight-scope-test.sh — this classifier
@@ -63,6 +64,7 @@ while [ $# -gt 0 ]; do
       base_arg=${1#*=}; shift ;;
     -h | --help)
       sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -231,10 +233,12 @@ else
 fi
 if [ "$load_drills_changed" -eq 1 ]; then
   run "load harness" ./scripts/load/tests/load-harness-test.sh
+  run "cutover under load" ./scripts/load/tests/release-under-load-test.sh
   run "fault drills" ./scripts/drills/verify.sh
 else
   echo ""
   echo "== load harness and fault drills: skipped, the range touches no load or drill tree"
+  echo "== load harness, cutover under load and fault drills: skipped, the range touches no load or drill tree"
 fi
 if [ "$migrations_changed" -eq 1 ]; then
   run_parallel "migrations" ./scripts/check-migrations.sh

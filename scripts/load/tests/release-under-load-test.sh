@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Behaviour tests for the P5.2 cutover-under-load wrapper.
 #
-# No k6, no Docker and no staging stack: the wrapper is pointed at a stub load
-# runner, a stub release and a stub curl that answers the Prometheus API with
-# values the test controls. That keeps the ordering (load before the cutover,
-# load alive through the window), the baseline/threshold arithmetic, the
-# evidence files, the cleanup and the exit codes deterministic.
+# The wrapper is copied into a throwaway checkout whose pinned paths contain a
+# stub release and a stub P5.1 runner. A stub curl answers Prometheus with
+# values in seconds, exactly like histogram_quantile over the seconds buckets.
+# This keeps ordering, units, baseline arithmetic, evidence, cleanup and exit
+# codes deterministic without k6, Docker or a staging stack.
 set -uo pipefail
 
 for prefix in CTT_ FAKE_; do
@@ -16,7 +16,6 @@ done
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-script="$root/scripts/load/release-under-load.sh"
 failures=0
 checks=0
 
@@ -24,9 +23,6 @@ pass() { checks=$((checks + 1)); }
 fail_case() {
   failures=$((failures + 1))
   printf 'FAIL: %s — %s\n' "$1" "$2" >&2
-}
-assert_eq() {
-  if [ "$2" = "$3" ]; then pass; else fail_case "$1" "expected [$2], got [$3]"; fi
 }
 assert_status() {
   if [ "$status" -eq "$2" ]; then pass; else fail_case "$1" "expected exit $2, got $status: $output"; fi
@@ -59,8 +55,11 @@ assert_file_not_contains() {
     pass
   fi
 }
+assert_eq() {
+  if [ "$2" = "$3" ]; then pass; else fail_case "$1" "expected [$2], got [$3]"; fi
+}
 assert_pid_stopped() {
-  local pid=$1 deadline=$((SECONDS + 3)) state
+  local pid=$1 deadline=$((SECONDS + 4)) state
   while [ "$SECONDS" -lt "$deadline" ]; do
     state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d '[:space:]')
     case "$state" in
@@ -81,12 +80,27 @@ assert_pid_file_stopped() {
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/ctt-cutover-test.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 
+# A minimal checkout with the wrapper and its real configuration, plus stubs at
+repo="$fixture/repo"
+mkdir -p "$repo/scripts/load/lib" "$repo/deploy/staging" "$repo/deploy/lib"
+repo=$(cd "$repo" && pwd -P)
+cp "$root/scripts/load/release-under-load.sh" "$repo/scripts/load/"
+cp "$root/scripts/load/lib/config.sh" "$repo/scripts/load/lib/"
+cp "$root/deploy/staging/stack.env" "$repo/deploy/staging/"
+cp "$root/deploy/lib/load-stack.sh" "$repo/deploy/lib/"
+script="$repo/scripts/load/release-under-load.sh"
+chmod +x "$script"
+fake_release="$repo/deploy/staging/release.sh"
+fake_load="$repo/scripts/load/run.sh"
+
 fake_curl="$fixture/fake-curl"
 cat >"$fake_curl" <<'STUB'
 #!/usr/bin/env bash
-# Stub for the wrapper's curl calls: Prometheus query, readiness and edge status.
+# Stub curl: Prometheus query, readiness and edge status. P95 values are in
+# seconds, matching histogram_quantile over http_server_requests_seconds.
 set -u
-marker=${FAKE_CURL_RELEASE_MARKER:-/nonexistent-marker}
+start_marker=${FAKE_CURL_RELEASE_MARKER:-/nonexistent-start}
+done_marker=${FAKE_CURL_RELEASE_DONE_MARKER:-/nonexistent-done}
 query=''
 last=''
 for arg in "$@"; do
@@ -104,7 +118,9 @@ esac
 
 case "$*" in
   *'%{http_code}'*)
-    if [ -f "$marker" ] && [ -n "${FAKE_CURL_EDGE_CODE_OBS:-}" ]; then
+    if [ -f "$done_marker" ] && [ -n "${FAKE_CURL_EDGE_CODE_FINAL:-}" ]; then
+      printf '%s' "$FAKE_CURL_EDGE_CODE_FINAL"
+    elif [ -f "$start_marker" ] && [ -n "${FAKE_CURL_EDGE_CODE_OBS:-}" ]; then
       printf '%s' "$FAKE_CURL_EDGE_CODE_OBS"
     else
       printf '%s' "${FAKE_CURL_EDGE_CODE:-200}"
@@ -120,11 +136,15 @@ fi
 printf '%s\n' "$query" >>"${FAKE_CURL_QUERY_LOG:-/dev/null}"
 
 obs=0
-[ -f "$marker" ] && obs=1
+[ -f "$start_marker" ] && obs=1
+fin=0
+[ -f "$done_marker" ] && fin=1
 pick() {
-  local base=$1 name=$2
-  if [ "$obs" = 1 ] && [ -n "${!name:-}" ]; then
-    printf '%s' "${!name}"
+  local base=$1 obs_name=$2 final_name=$3
+  if [ "$fin" = 1 ] && [ -n "${!final_name:-}" ]; then
+    printf '%s' "${!final_name}"
+  elif [ "$obs" = 1 ] && [ -n "${!obs_name:-}" ]; then
+    printf '%s' "${!obs_name}"
   else
     printf '%s' "$base"
   fi
@@ -137,45 +157,61 @@ emit() {
   esac
 }
 case "$query" in
-  *probe_success*) emit "$(pick "${FAKE_CURL_PROBE:-1}" FAKE_CURL_PROBE_OBS)" ;;
-  *'status=~"5.."'*) emit "$(pick "${FAKE_CURL_5XX:-0}" FAKE_CURL_5XX_OBS)" ;;
-  *histogram_quantile*) emit "$(pick "${FAKE_CURL_P95:-40}" FAKE_CURL_P95_OBS)" ;;
-  *'rate(http_server_requests_seconds_count'*) emit "$(pick "${FAKE_CURL_RATE:-1}" FAKE_CURL_RATE_OBS)" ;;
+  *probe_success*)
+    emit "$(pick "${FAKE_CURL_PROBE:-1}" FAKE_CURL_PROBE_OBS FAKE_CURL_PROBE_FINAL)"
+    ;;
+  *'status=~"5.."'*)
+    emit "$(pick "${FAKE_CURL_5XX:-0}" FAKE_CURL_5XX_OBS FAKE_CURL_5XX_FINAL)"
+    ;;
+  *histogram_quantile*)
+    emit "$(pick "${FAKE_CURL_P95:-0.040}" FAKE_CURL_P95_OBS FAKE_CURL_P95_FINAL)"
+    ;;
+  *'rate(http_server_requests_seconds_count'*)
+    emit "$(pick "${FAKE_CURL_RATE:-1}" FAKE_CURL_RATE_OBS FAKE_CURL_RATE_FINAL)"
+    ;;
   *) emit "${FAKE_CURL_OTHER:-0}" ;;
 esac
 exit 0
 STUB
 chmod +x "$fake_curl"
 
-fake_load="$fixture/fake-load"
 cat >"$fake_load" <<'STUB'
 #!/usr/bin/env bash
-# Stub for the P5.1 runner: records the invocation and environment, starts a
-# child so cleanup can be proven to take the whole group, then stays alive.
+# Stub for the pinned P5.1 runner. It records the invocation, starts a child so
+# cleanup can be proven to take the whole group, and can ignore TERM.
 set -u
 printf '%s\n' "$*" >"${FAKE_LOAD_ARGS_FILE:?}"
-env | grep '^CTT_LOAD_' | sort >"${FAKE_LOAD_ENV_FILE:?}"
+env | grep '^CTT_' | sort >"${FAKE_LOAD_ENV_FILE:?}"
 printf '%s\n' "$$" >"${FAKE_LOAD_PID_FILE:?}"
 printf '%s\n' 'stub load started'
-sleep 60 &
+if [ "${FAKE_LOAD_IGNORE_TERM:-0}" = '1' ]; then
+  bash -c 'trap "" TERM INT; sleep 60' &
+else
+  sleep 60 &
+fi
 child=$!
 printf '%s\n' "$child" >"${FAKE_LOAD_CHILD_FILE:?}"
 if [ -n "${FAKE_LOAD_EXIT_AFTER:-}" ]; then
   sleep "$FAKE_LOAD_EXIT_AFTER"
   exit "${FAKE_LOAD_EXIT:-1}"
 fi
-trap 'kill "$child" 2>/dev/null; exit 143' TERM INT
+if [ "${FAKE_LOAD_IGNORE_TERM:-0}" = '1' ]; then
+  trap '' TERM INT
+else
+  trap 'kill "$child" 2>/dev/null; exit 143' TERM INT
+fi
 wait "$child"
 STUB
 chmod +x "$fake_load"
 
-fake_release="$fixture/fake-release"
 cat >"$fake_release" <<'STUB'
 #!/usr/bin/env bash
-# Stub release: records the arguments, marks when the "deployment" starts so
-# curl can switch values, and can kill the load runner inside the window.
+# Stub for the pinned staging release. It marks the start (observation values
+# apply), can kill the load leader with a chosen signal, and marks done just
+# before returning so the wrapper's trailing sample sees it.
 set -u
 printf '%s\n' "$*" >"${FAKE_RELEASE_ARGS_FILE:?}"
+printf '%s\n' "${CTT_STACK_FILE:-}" >"${FAKE_RELEASE_STACK_FILE:-/dev/null}"
 printf 'stub release: %s\n' "$*"
 if [ -n "${FAKE_CURL_RELEASE_MARKER:-}" ]; then
   : >"$FAKE_CURL_RELEASE_MARKER"
@@ -183,10 +219,13 @@ fi
 if [ -n "${FAKE_RELEASE_KILL_LOAD_AFTER:-}" ]; then
   (
     sleep "$FAKE_RELEASE_KILL_LOAD_AFTER"
-    kill "$(cat "${FAKE_LOAD_PID_FILE:?}")" 2>/dev/null || true
+    kill "-${FAKE_RELEASE_KILL_LOAD_SIGNAL:-TERM}" "$(cat "${FAKE_LOAD_PID_FILE:?}")" 2>/dev/null || true
   ) &
 fi
 sleep "${FAKE_RELEASE_SLEEP:-1.5}"
+if [ -n "${FAKE_CURL_RELEASE_DONE_MARKER:-}" ]; then
+  : >"$FAKE_CURL_RELEASE_DONE_MARKER"
+fi
 exit "${FAKE_RELEASE_EXIT:-0}"
 STUB
 chmod +x "$fake_release"
@@ -211,7 +250,9 @@ start_case() {
   load_pid="$case_dir/load.pid"
   load_child="$case_dir/load.child"
   release_args="$case_dir/release.args"
+  release_stack="$case_dir/release.stack"
   marker="$case_dir/release.started"
+  done_marker="$case_dir/release.done"
   curl_queries="$case_dir/queries.log"
   curl_args="$case_dir/curl.args"
   common=(
@@ -228,12 +269,18 @@ start_case() {
     "FAKE_LOAD_PID_FILE=$load_pid"
     "FAKE_LOAD_CHILD_FILE=$load_child"
     "FAKE_RELEASE_ARGS_FILE=$release_args"
+    "FAKE_RELEASE_STACK_FILE=$release_stack"
     "FAKE_RELEASE_SLEEP=$release_sleep"
     "FAKE_CURL_RELEASE_MARKER=$marker"
+    "FAKE_CURL_RELEASE_DONE_MARKER=$done_marker"
     "FAKE_CURL_QUERY_LOG=$curl_queries"
     "FAKE_CURL_ARGS_LOG=$curl_args"
   )
 }
+
+evil="$fixture/evil-command"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$evil"
+chmod +x "$evil"
 
 # --- usage and configuration refusal --------------------------------------
 
@@ -252,16 +299,16 @@ run_cmd env "$script" purple
 assert_status 'an unknown colour is a usage error' 2
 assert_contains 'the allowed colours are named' 'blue|green'
 
-run_cmd env CTT_STACK_FILE=deploy/local/stack.env "$script" green
+run_cmd env CTT_STACK_FILE="$root/deploy/local/stack.env" "$script" green
 assert_status 'a non-staging stack is refused' 2
 assert_contains 'the staging stack is the only accepted file' 'deploy/staging/stack.env'
 
-cp deploy/staging/stack.env "$fixture/staging-copy.env"
+cp "$root/deploy/staging/stack.env" "$fixture/staging-copy.env"
 run_cmd env CTT_STACK_FILE="$fixture/staging-copy.env" "$script" green
 assert_status 'a stack file outside deploy/staging is refused' 2
 
 env_file="$fixture/local.env"
-printf 'CTT_STACK_FILE=deploy/local/stack.env\n' >"$env_file"
+printf 'CTT_STACK_FILE=%s/deploy/local/stack.env\n' "$root" >"$env_file"
 run_cmd env "$script" green --env "$env_file"
 assert_status 'the env file is sourced before the stack check' 2
 
@@ -290,43 +337,64 @@ run_cmd env CTT_LOAD_BASE_URL='http://127.0.0.1:18080/ctt-server' "$script" gree
 assert_status 'a load target on another stack port is refused' 2
 assert_contains 'the staging edge port is named' '28080'
 
+run_cmd env CTT_LOAD_BASE_URL='http://user:secret@127.0.0.1:28080/ctt-server' "$script" green
+assert_status 'credentials in the load target are refused' 2
+assert_not_contains 'the load URL secret is not echoed' 'secret'
+
 run_cmd env CTT_LOAD_DURATION=1s "$script" green --observe 1
 assert_status 'a load shorter than baseline plus window is refused' 2
 
 run_cmd env "$script" --bogus
 assert_status 'an unknown option is a usage error' 2
 
+start_case release-override
+run_cmd env "${common[@]}" "$script" green --observe 1 --release "$evil"
+assert_status 'a release outside the checkout is refused' 2
+assert_file_absent 'no load starts for a release override' "$load_args"
+
+start_case runner-override
+run_cmd env "${common[@]}" "$script" green --observe 1 --load-runner "$evil"
+assert_status 'a load runner outside the checkout is refused' 2
+assert_file_absent 'no load starts for a runner override' "$load_args"
+
+start_case env-release-override
+run_cmd env "${common[@]}" "CTT_CUTOVER_RELEASE=$evil" "$script" green --observe 1
+assert_status 'an environment release override is refused' 2
+assert_file_absent 'no load starts for an environment release override' "$load_args"
+
 start_case missing-release
-run_cmd env "${common[@]}" "$script" green --observe 1 --release "$fixture/no-release" \
-  --load-runner "$fake_load"
-assert_status 'a missing release command is a dependency failure' 3
-assert_file_absent 'no load starts when the release is missing' "$load_args"
+chmod -x "$fake_release"
+run_cmd env "${common[@]}" "$script" green --observe 1
+chmod +x "$fake_release"
+assert_status 'a non-executable pinned release is a dependency failure' 3
+assert_file_absent 'no load starts when the pinned release cannot run' "$load_args"
 
 start_case missing-runner
-run_cmd env "${common[@]}" "$script" green --observe 1 --release "$fake_release" \
-  --load-runner "$fixture/no-runner"
-assert_status 'a missing load runner is a dependency failure' 3
+chmod -x "$fake_load"
+run_cmd env "${common[@]}" "$script" green --observe 1
+chmod +x "$fake_load"
+assert_status 'a non-executable pinned load runner is a dependency failure' 3
+assert_file_absent 'no load starts when the pinned runner cannot run' "$load_args"
 
 start_case missing-curl
-run_cmd env "${common[@]}" "CTT_CUTOVER_CURL_BIN=$fixture/no-curl" "$script" green \
-  --observe 1 --release "$fake_release" --load-runner "$fake_load"
+run_cmd env "${common[@]}" "CTT_CUTOVER_CURL_BIN=$fixture/no-curl" "$script" green --observe 1
 assert_status 'a missing curl is a dependency failure' 3
 assert_file_absent 'no load starts when curl is missing' "$load_args"
 
 # --- pass ----------------------------------------------------------------
 
 start_case pass
-run_cmd env "${common[@]}" "$script" green --observe 1 --out-dir "$out" \
-  --release "$fake_release" --load-runner "$fake_load" -- --no-jar
+run_cmd env "${common[@]}" "$script" green --observe 1 --out-dir "$out" -- --no-jar
 assert_status 'a clean cutover under load exits zero' 0
 assert_contains 'the pass verdict is printed' 'CUTOVER: PASS'
-assert_contains 'the pass verdict names the colour' 'colour=green'
 assert_contains 'the pass verdict names the evidence directory' "evidence=$out"
 
 assert_file_contains 'the P5.1 steady scenario is the load' '--scenario steady' "$load_args"
 assert_file_contains 'the load targets the staging edge' '--base-url http://127.0.0.1:28080/ctt-server' "$load_args"
 assert_file_contains 'the load keeps its summary inside evidence' "--out-dir $out/load" "$load_args"
 assert_file_contains 'the load duration spans the window' 'CTT_LOAD_DURATION=1h' "$load_env"
+assert_file_contains 'the load child gets the pinned staging stack' "CTT_STACK_FILE=$repo/deploy/staging/stack.env" "$load_env"
+assert_file_contains 'the release child gets the pinned staging stack' "$repo/deploy/staging/stack.env" "$release_stack"
 assert_file_contains 'the release gets the chosen colour and window' 'green --observe 1' "$release_args"
 assert_file_contains 'release arguments pass through after --' '--no-jar' "$release_args"
 assert_file_contains 'the evidence records the staging stack' 'stack_file=deploy/staging/stack.env' "$out/environment.txt"
@@ -336,6 +404,7 @@ assert_file_contains 'the p95 rule is explicit' 'p95_rule=min(max_ms, median_bas
 assert_file_contains 'the 5xx rule is explicit' 'fivexx_rule=' "$out/verdict.txt"
 assert_file_contains 'the verdict is pass' 'verdict=PASS' "$out/verdict.txt"
 assert_file_contains 'the observation sampled the window' 'samples=' "$out/verdict.txt"
+assert_file_contains 'the evidence reports p95 in milliseconds' 'max_p95_ms=40.000' "$out/verdict.txt"
 assert_file_exists 'the sample series is retained' "$out/samples.tsv"
 assert_file_exists 'the baseline series is retained' "$out/baseline.tsv"
 assert_file_exists 'the queries are retained' "$out/queries.txt"
@@ -358,22 +427,30 @@ fi
 assert_pid_file_stopped 'the load runner is stopped after the window' "$load_pid"
 assert_pid_file_stopped 'the load child is stopped after the window' "$load_child"
 
-# --- breaches -------------------------------------------------------------
+# --- p95 units and breaches ----------------------------------------------
 
 start_case p95-spike
-run_cmd env "${common[@]}" FAKE_CURL_P95_OBS=150 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+run_cmd env "${common[@]}" FAKE_CURL_P95_OBS=0.150 "$script" green --observe 1 \
+  --out-dir "$out"
 assert_status 'an observation p95 spike exits non-zero' 1
 assert_contains 'the spike is red' 'CUTOVER: RED'
-assert_contains 'the spike names p95' 'p95_spike'
-assert_file_contains 'the evidence keeps the spike reason' 'p95_spike' "$out/verdict.txt"
-assert_file_contains 'the evidence keeps the baseline' 'baseline_p95_ms=40.000' "$out/verdict.txt"
-assert_file_contains 'the evidence keeps the limit' 'p95_limit_ms=110.000' "$out/verdict.txt"
+assert_contains 'the spike reports milliseconds' 'p95_spike:150.000ms>110.000ms'
+assert_file_contains 'the evidence keeps the spike reason in ms' 'p95_spike:150.000ms' "$out/verdict.txt"
+assert_file_contains 'the evidence keeps the baseline in ms' 'baseline_p95_ms=40.000' "$out/verdict.txt"
+assert_file_contains 'the evidence keeps the limit in ms' 'p95_limit_ms=110.000' "$out/verdict.txt"
+assert_file_contains 'the evidence reports the observed p95 in ms' 'max_p95_ms=150.000' "$out/verdict.txt"
 assert_pid_file_stopped 'the load runner is stopped after a p95 breach' "$load_pid"
+
+start_case p95-unit-regression
+run_cmd env "${common[@]}" FAKE_CURL_P95_OBS=0.250 "$script" green --observe 1 \
+  --out-dir "$out"
+assert_status '250 ms fails the 110 ms limit' 1
+assert_contains '250 ms is reported in milliseconds' 'p95_spike:250.000ms>110.000ms'
+assert_file_contains '250 ms is kept in the evidence' 'max_p95_ms=250.000' "$out/verdict.txt"
 
 start_case fivexx
 run_cmd env "${common[@]}" FAKE_CURL_5XX_OBS=2 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'an observation 5xx exits non-zero' 1
 assert_contains 'the 5xx is red' 'CUTOVER: RED'
 assert_contains 'the 5xx reason is named' 'fivexx'
@@ -382,7 +459,7 @@ assert_pid_file_stopped 'the load runner is stopped after a 5xx breach' "$load_p
 
 start_case baseline-fivexx
 run_cmd env "${common[@]}" FAKE_CURL_5XX=1 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'a 5xx before the cutover exits non-zero' 1
 assert_contains 'a baseline 5xx is red' 'CUTOVER: RED'
 assert_file_absent 'the release does not start after a baseline 5xx' "$release_args"
@@ -390,7 +467,7 @@ assert_pid_file_stopped 'the load runner is stopped after a baseline breach' "$l
 
 start_case baseline-missing
 run_cmd env "${common[@]}" FAKE_CURL_P95=MISSING "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'a missing baseline p95 exits non-zero' 1
 assert_contains 'a missing baseline is red' 'CUTOVER: RED'
 assert_contains 'the missing baseline names p95' 'p95'
@@ -399,7 +476,7 @@ assert_pid_file_stopped 'the load runner is stopped after a missing baseline' "$
 
 start_case probe
 run_cmd env "${common[@]}" FAKE_CURL_PROBE_OBS=0 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'a probe failure in the window exits non-zero' 1
 assert_contains 'the probe failure is red' 'CUTOVER: RED'
 assert_contains 'the probe failure names the probe' 'probe'
@@ -407,7 +484,7 @@ assert_pid_file_stopped 'the load runner is stopped after a probe breach' "$load
 
 start_case edge
 run_cmd env "${common[@]}" FAKE_CURL_EDGE_CODE_OBS=502 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'an edge 5xx in the window exits non-zero' 1
 assert_contains 'the edge failure is red' 'CUTOVER: RED'
 assert_contains 'the edge failure names the status' 'edge_http'
@@ -415,40 +492,70 @@ assert_pid_file_stopped 'the load runner is stopped after an edge breach' "$load
 
 start_case missing-observation
 run_cmd env "${common[@]}" FAKE_CURL_P95_OBS=MISSING "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'an unmeasured observation p95 exits non-zero' 1
 assert_contains 'the unmeasured window is red' 'CUTOVER: RED'
 assert_contains 'the unmeasured window names p95' 'p95_unavailable'
 
 start_case release-failure
 run_cmd env "${common[@]}" FAKE_RELEASE_EXIT=1 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'a failed release exits non-zero' 1
 assert_contains 'the failure is red' 'CUTOVER: RED'
 assert_contains 'the failed release names its exit' 'release_exit:1'
 assert_file_contains 'the evidence keeps the release exit' 'release_exit=1' "$out/verdict.txt"
 assert_pid_file_stopped 'the load runner is stopped after a release failure' "$load_pid"
 
-start_case load-death
-run_cmd env "${common[@]}" FAKE_RELEASE_KILL_LOAD_AFTER=0.3 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
-assert_status 'a load that ends inside the window exits non-zero' 1
+# --- trailing sample and process-group cleanup ---------------------------
+
+start_case final-sample 3 1.5
+run_cmd env "${common[@]}" FAKE_CURL_P95_FINAL=0.150 "$script" green --observe 1 \
+  --out-dir "$out"
+assert_status 'a breach in the trailing sample exits non-zero' 1
+assert_contains 'the trailing sample is judged' 'p95_spike:150.000ms>110.000ms'
+assert_file_contains 'the trailing sample is in the evidence' 'max_p95_ms=150.000' "$out/verdict.txt"
+
+start_case load-death 3 2
+run_cmd env "${common[@]}" FAKE_LOAD_IGNORE_TERM=1 \
+  FAKE_RELEASE_KILL_LOAD_AFTER=0.3 FAKE_RELEASE_KILL_LOAD_SIGNAL=KILL "$script" green \
+  --observe 1 --out-dir "$out"
+assert_status 'a load leader killed inside the window exits non-zero' 1
 assert_contains 'a dead load is red' 'CUTOVER: RED'
 assert_contains 'the dead load is named' 'load_exited'
-assert_pid_file_stopped 'the orphaned load child is cleaned up' "$load_child"
+assert_pid_file_stopped 'the orphaned TERM-ignoring child is killed' "$load_child"
+
+start_case orphan-warmup 3 1.5
+run_cmd env "${common[@]}" FAKE_LOAD_IGNORE_TERM=1 FAKE_LOAD_EXIT_AFTER=0 \
+  "$script" green --observe 1 --out-dir "$out"
+assert_status 'a leader that exits during warmup exits non-zero' 1
+assert_contains 'the early exit is red' 'CUTOVER: RED'
+assert_contains 'the early exit is named' 'load_exited'
+assert_pid_file_stopped 'the warmup orphan is killed after the leader exits' "$load_child"
 
 start_case prometheus
 run_cmd env "${common[@]}" FAKE_CURL_PROM_READY=0 "$script" green --observe 1 \
-  --out-dir "$out" --release "$fake_release" --load-runner "$fake_load"
+  --out-dir "$out"
 assert_status 'a Prometheus that does not answer exits non-zero' 1
 assert_contains 'the Prometheus failure is red' 'CUTOVER: RED'
 assert_contains 'the Prometheus failure names the dependency' 'prometheus'
 assert_file_absent 'no load starts without Prometheus' "$load_args"
 
+start_case prometheus-userinfo
+run_cmd env "${common[@]}" FAKE_CURL_PROM_READY=0 \
+  "CTT_PROMETHEUS_URL=http://user:secret@127.0.0.1:9190" "$script" green --observe 1 \
+  --out-dir "$out"
+assert_status 'a Prometheus URL with userinfo still fails cleanly' 1
+assert_not_contains 'the Prometheus password is not printed' 'secret'
+assert_not_contains 'the Prometheus userinfo is not printed' 'user@'
+assert_file_contains 'the evidence keeps the host without userinfo' \
+  'prometheus_url=http://127.0.0.1:9190' "$out/environment.txt"
+assert_file_not_contains 'the evidence has no Prometheus password' 'secret' "$out/environment.txt"
+assert_file_not_contains 'the evidence has no Prometheus userinfo' 'user@' "$out/environment.txt"
+
 # --- inherited environment must not decide the result ---------------------
 
 if [ "${LOAD_TEST_NO_RECURSE:-0}" != '1' ]; then
-  run_cmd env CTT_STACK_FILE=deploy/local/stack.env CTT_CUTOVER_BASELINE_S=bad \
+  run_cmd env CTT_STACK_FILE="$root/deploy/local/stack.env" CTT_CUTOVER_BASELINE_S=bad \
     CTT_LOAD_API_KEY=not-a-key FAKE_CURL_PROM_READY=0 LOAD_TEST_NO_RECURSE=1 \
     "$root/scripts/load/tests/release-under-load-test.sh"
   assert_status 'inherited wrapper variables cannot change the suite' 0

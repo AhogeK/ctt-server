@@ -8,36 +8,40 @@
 # builds, switches and observes. The load therefore spans the preparation, the
 # switch and the release window, and is stopped only after the release returns.
 # A load that dies inside the window is a failure, not a missing measurement.
+# One final sample is taken after the release returns, so a breach at the very
+# end of the window is still judged.
 #
 # While the release runs, the wrapper samples this stack's Prometheus:
 #
 #   5xx      sum(increase(http_server_requests_seconds_count{status=~"5.."}[60s]))
 #            must stay exactly zero, and an edge request must answer 2xx;
-#   p95      the baseline is the median of the samples taken under load before
-#            the cutover; the limit is
+#   p95      Prometheus returns seconds. The baseline is the median of the
+#            samples taken under load before the cutover; the limit is
 #              min(CTT_CUTOVER_P95_MAX_MS,
-#                  baseline * CTT_CUTOVER_P95_FACTOR + CTT_CUTOVER_P95_ALLOWANCE_MS)
-#            and every observation sample must be present and at or below it;
+#                  baseline_ms * CTT_CUTOVER_P95_FACTOR + CTT_CUTOVER_P95_ALLOWANCE_MS)
+#            converted to seconds for the comparison, and every observation
+#            sample must be present and at or below it;
 #   traffic  the request rate must stay above CTT_CUTOVER_MIN_REQUEST_RATE so a
 #            silent load cannot make the window look healthy.
 #
-# Only `deploy/staging/stack.env` is accepted; the stack name, Compose project
-# and probe job are checked as well, so a local or production stack cannot be
-# loaded by mistake. Colours are limited to blue and green, and the forwarded
-# release arguments cannot replace the window or turn the run into a rollback.
+# The release and load commands are pinned to this checkout's
+# deploy/staging/release.sh and scripts/load/run.sh. Only
+# deploy/staging/stack.env is accepted; the stack name, Compose project and
+# probe job are checked as well, and the pinned stack file is exported to both
+# children so an environment override cannot select local or production.
 #
 # Evidence is written under .omp/acceptance/p5-2/runs/<UTC>/ (or --out-dir):
 # environment.txt, queries.txt, warmup.tsv, baseline.tsv, samples.tsv,
-# release.log, load.log and verdict.txt. It never contains the API key.
+# release.log, load.log and verdict.txt. URLs written to evidence and messages
+# have any userinfo removed; the API key is never printed.
 #
-# The load runner (scripts/load/run.sh), the release (deploy/staging/release.sh)
-# and curl are dependencies: a missing one exits 3 before anything starts.
-# Usage/configuration errors exit 2, a red window exits 1, and a green window
-# exits 0.
+# curl, the pinned load runner and the pinned release are dependencies: a
+# missing one exits 3 before anything starts. Usage/configuration errors exit 2,
+# a red window exits 1, and a green window exits 0.
 set -uo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo_root=$(cd -- "$script_dir/../.." && pwd)
+repo_root=$(cd -- "$script_dir/../.." && pwd -P)
 cd "$repo_root"
 
 # shellcheck source=scripts/load/lib/config.sh
@@ -58,8 +62,8 @@ Options:
   --out-dir DIR         evidence directory (default
                         .omp/acceptance/p5-2/runs/<UTC>)
   --env FILE            source configuration before the checks
-  --release PATH        release command (default deploy/staging/release.sh)
-  --load-runner PATH    P5.1 runner (default scripts/load/run.sh)
+  --release PATH        must resolve to deploy/staging/release.sh
+  --load-runner PATH    must resolve to scripts/load/run.sh
   --k6 PATH             forward a k6 binary to the runner
   --load-duration DUR   k6 duration (default 1h, or CTT_LOAD_DURATION); it must
                         cover the baseline and the observation window
@@ -117,6 +121,12 @@ gt() {
 lt() {
   awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 < b + 0) }'
 }
+seconds_to_ms() {
+  awk -v v="$1" 'BEGIN { printf "%.3f", (v + 0) * 1000 }'
+}
+redact_url() {
+  printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#'
+}
 resolve_executable() {
   local candidate=$1
   if [ -x "$candidate" ]; then
@@ -128,6 +138,36 @@ resolve_executable() {
     return 0
   fi
   return 1
+}
+# Resolve a path's symlinks and print an absolute path, without requiring it to
+# be executable. Used to pin the two commands to files in this checkout.
+resolve_path() {
+  local path=$1 target dir
+  [ -n "$path" ] || return 1
+  while [ -L "$path" ]; do
+    target=$(readlink "$path") || return 1
+    case "$target" in
+      /*) path=$target ;;
+      *) path="$(dirname "$path")/$target" ;;
+    esac
+  done
+  [ -e "$path" ] || return 1
+  dir=$(cd -- "$(dirname -- "$path")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s' "$dir" "$(basename -- "$path")"
+}
+PINNED=''
+pin_executable() {
+  local label=$1 requested=$2 expected_rel=$3 expected resolved_expected resolved_requested
+  expected="$repo_root/$expected_rel"
+  [ -f "$expected" ] || die_dependency "required $label is missing: $expected_rel"
+  [ -x "$expected" ] || die_dependency "required $label is not executable: $expected_rel"
+  resolved_expected=$(resolve_path "$expected") ||
+    die_dependency "cannot resolve required $label: $expected_rel"
+  resolved_requested=$(resolve_path "$requested") ||
+    die_usage "refusing $label '$requested': not a file in this checkout"
+  [ "$resolved_requested" = "$resolved_expected" ] ||
+    die_usage "refusing $label '$requested': expected $expected_rel"
+  PINNED=$resolved_expected
 }
 
 colour=''
@@ -251,8 +291,8 @@ stop_timeout=${CTT_CUTOVER_LOAD_STOP_TIMEOUT_S:-15}
 min_rate=${CTT_CUTOVER_MIN_REQUEST_RATE:-0.2}
 load_duration=${duration_arg:-${CTT_LOAD_DURATION:-1h}}
 curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
-release_cmd=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
-load_runner=${runner_arg:-${CTT_CUTOVER_LOAD_RUNNER:-scripts/load/run.sh}}
+release_requested=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
+runner_requested=${runner_arg:-${CTT_CUTOVER_LOAD_RUNNER:-scripts/load/run.sh}}
 k6_bin=${k6_arg:-}
 
 require_uint 'observe' "$observe"
@@ -312,18 +352,29 @@ set +e
 [ "${CTT_PROBE_JOB:-}" = 'blackbox-staging' ] ||
   die_usage "refusing probe job '${CTT_PROBE_JOB:-unset}': expected blackbox-staging"
 
+# The two commands are part of the staging contract. A caller may repeat the
+# expected path, but cannot point the release or the load at another checkout.
+pin_executable 'release command' "$release_requested" 'deploy/staging/release.sh'
+release_cmd=$PINNED
+pin_executable 'load runner' "$runner_requested" 'scripts/load/run.sh'
+load_runner=$PINNED
+
 prom_url=${CTT_PROMETHEUS_URL%/}
 [ -n "$prom_url" ] || die_usage 'CTT_PROMETHEUS_URL is empty'
+prom_display=$(redact_url "$prom_url")
 edge_url="http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT"
 
 # The load target is derived from the staging edge unless the caller names one.
-# A named target must still be this stack's edge; that keeps a local stack's
-# port and a production host from becoming the load target by accident.
+# A named target must still be this stack's edge; credentials in the URL are
+# refused rather than carried into evidence or messages.
 load_base=${CTT_LOAD_BASE_URL:-http://127.0.0.1:$CTT_EDGE_PUBLIC_PORT/ctt-server}
 while [ "${load_base%/}" != "$load_base" ]; do load_base=${load_base%/}; done
 case "$load_base" in
   http://* | https://*) ;;
   *) die_usage 'CTT_LOAD_BASE_URL must start with http:// or https://' ;;
+esac
+case "$load_base" in
+  *://*@*) die_usage 'CTT_LOAD_BASE_URL must not carry credentials' ;;
 esac
 case "$load_base" in
   *\?* | *\#* | *' '*) die_usage 'CTT_LOAD_BASE_URL must not contain a query, fragment or space' ;;
@@ -353,10 +404,6 @@ export CTT_LOAD_DURATION="$load_duration"
 
 curl_bin=$(resolve_executable "$curl_bin") ||
   die_dependency "curl is required and was not found: $curl_bin"
-release_cmd=$(resolve_executable "$release_cmd") ||
-  die_dependency "release command is required and was not found: $release_cmd"
-load_runner=$(resolve_executable "$load_runner") ||
-  die_dependency "load runner is required and was not found: $load_runner"
 if [ -n "$k6_bin" ]; then
   k6_bin=$(resolve_executable "$k6_bin") ||
     die_dependency "k6 is required and was not found: $k6_bin"
@@ -391,6 +438,7 @@ printf 'utc\tfivexx\tp95_ms\trequest_rate\tprobe\tedge_http\tload_alive\telapsed
 : >"$out_dir/load.log"
 
 load_pid=''
+load_pgid=''
 load_rc=''
 load_status='not-started'
 sampler_pid=''
@@ -398,8 +446,10 @@ reasons=''
 evidence_written=0
 release_started=0
 release_status='not-run'
-baseline_median=''
-p95_limit=''
+baseline_p95_s=''
+baseline_p95_ms=''
+p95_limit_s=''
+p95_limit_ms=''
 baseline_count=0
 
 add_reason() {
@@ -438,6 +488,19 @@ load_is_alive() {
   esac
 }
 
+group_is_alive() {
+  [ -n "${load_pgid:-}" ] || return 1
+  local pid state
+  for pid in $(pgrep -g "$load_pgid" 2>/dev/null); do
+    state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d '[:space:]')
+    case "$state" in
+      '' | Z*) ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 stop_sampler() {
   [ -n "${sampler_pid:-}" ] || return 0
   [ -n "${stop_file:-}" ] && : >"$stop_file"
@@ -445,29 +508,45 @@ stop_sampler() {
   sampler_pid=''
 }
 
+# Stop the whole job, not just the process group leader. The leader may have
+# died during warmup or the window while a child (k6, or a shell that ignores
+# TERM) is still running; the group id is kept for exactly that case.
 stop_load() {
-  [ -n "${load_pid:-}" ] || return 0
-  local was_alive=0 deadline rc=0
-  if load_is_alive; then
-    was_alive=1
-    kill -TERM -- "-$load_pid" 2>/dev/null || {
-      pkill -TERM -P "$load_pid" 2>/dev/null || true
-      kill -TERM "$load_pid" 2>/dev/null || true
+  [ -n "${load_pid:-}" ] || [ -n "${load_pgid:-}" ] || return 0
+  [ -n "${load_pgid:-}" ] || load_pgid=$load_pid
+  local leader_alive=0 deadline rc=0
+  load_is_alive && leader_alive=1
+
+  if group_is_alive; then
+    kill -TERM -- "-$load_pgid" 2>/dev/null || {
+      if [ -n "${load_pid:-}" ]; then
+        pkill -TERM -P "$load_pid" 2>/dev/null || true
+        kill -TERM "$load_pid" 2>/dev/null || true
+      fi
     }
     deadline=$((SECONDS + stop_timeout))
-    while load_is_alive && [ "$SECONDS" -lt "$deadline" ]; do
-      sleep 0.2
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      if { [ -n "${load_pid:-}" ] && load_is_alive; } || group_is_alive; then
+        sleep 0.2
+      else
+        break
+      fi
     done
-    if load_is_alive; then
-      kill -KILL -- "-$load_pid" 2>/dev/null || {
-        pkill -KILL -P "$load_pid" 2>/dev/null || true
-        kill -KILL "$load_pid" 2>/dev/null || true
-      }
+    if group_is_alive; then
+      kill -KILL -- "-$load_pgid" 2>/dev/null || true
+      sleep 0.2
     fi
   fi
-  wait "$load_pid" 2>/dev/null
-  rc=$?
-  if [ "$was_alive" -eq 1 ]; then
+
+  if [ -n "${load_pid:-}" ]; then
+    wait "$load_pid" 2>/dev/null
+    rc=$?
+  fi
+  if group_is_alive; then
+    kill -KILL -- "-$load_pgid" 2>/dev/null || true
+  fi
+
+  if [ "$leader_alive" -eq 1 ]; then
     load_rc='stopped'
     if [ "${release_started:-0}" -eq 1 ]; then
       load_status='stopped-after-window'
@@ -475,10 +554,11 @@ stop_load() {
       load_status='stopped-before-window'
     fi
   else
-    load_rc=${load_rc:-$rc}
+    load_rc=${load_rc:-${rc:-0}}
     load_status=${load_status:-exited:$load_rc}
   fi
   load_pid=''
+  load_pgid=''
   return 0
 }
 
@@ -492,7 +572,7 @@ collect_sample() {
 }
 
 sample_breaches() {
-  local b=''
+  local b='' p95_ms=''
   if [ -z "$SAMPLE_FIVE" ]; then
     b="$b,fivexx_unavailable"
   elif gt "$SAMPLE_FIVE" 0.000001; then
@@ -500,8 +580,9 @@ sample_breaches() {
   fi
   if [ -z "$SAMPLE_P95" ] || [ "$SAMPLE_P95" = 'NaN' ]; then
     b="$b,p95_unavailable"
-  elif [ -n "$p95_limit" ] && gt "$SAMPLE_P95" "$p95_limit"; then
-    b="$b,p95_spike:$SAMPLE_P95>$p95_limit"
+  elif [ -n "$p95_limit_s" ] && gt "$SAMPLE_P95" "$p95_limit_s"; then
+    p95_ms=$(seconds_to_ms "$SAMPLE_P95")
+    b="$b,p95_spike:${p95_ms}ms>${p95_limit_ms}ms"
   fi
   if [ -z "$SAMPLE_RATE" ]; then
     b="$b,request_rate_unavailable"
@@ -522,9 +603,13 @@ sample_breaches() {
 }
 
 sample_row() {
-  local file=$1 elapsed=$2
+  local file=$1 elapsed=$2 p95_ms=''
+  case "$SAMPLE_P95" in
+    '' | NaN) ;;
+    *) p95_ms=$(seconds_to_ms "$SAMPLE_P95") ;;
+  esac
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SAMPLE_FIVE:-}" "${SAMPLE_P95:-}" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SAMPLE_FIVE:-}" "$p95_ms" \
     "${SAMPLE_RATE:-}" "${SAMPLE_PROBE:-}" "${SAMPLE_EDGE:-}" \
     "${SAMPLE_ALIVE:-0}" "$elapsed" >>"$file"
 }
@@ -542,7 +627,7 @@ record_breaches() {
 }
 
 observation_loop() {
-  local stop=$1 start_epoch=$2 elapsed slept b
+  local stop=$1 start_epoch=$2 elapsed slept
   while [ ! -f "$stop" ]; do
     elapsed=$(( $(date +%s) - start_epoch ))
     collect_sample
@@ -566,7 +651,7 @@ write_environment() {
     printf 'stack_name=%s\n' "${CTT_STACK_NAME:-}"
     printf 'colour=%s\n' "$colour"
     printf 'edge_url=%s\n' "$edge_url"
-    printf 'prometheus_url=%s\n' "$prom_url"
+    printf 'prometheus_url=%s\n' "$prom_display"
     printf 'probe_job=%s\n' "$CTT_PROBE_JOB"
     printf 'load_base_url=%s\n' "$load_base"
     printf 'load_runner=%s\n' "$load_runner"
@@ -582,8 +667,8 @@ write_environment() {
     printf 'load_start_timeout_s=%s\n' "$start_timeout"
     printf 'load_stop_timeout_s=%s\n' "$stop_timeout"
     printf 'baseline_samples=%s\n' "$baseline_count"
-    printf 'baseline_p95_ms=%s\n' "${baseline_median:-unmeasured}"
-    printf 'p95_limit_ms=%s\n' "${p95_limit:-unmeasured}"
+    printf 'baseline_p95_ms=%s\n' "${baseline_p95_ms:-unmeasured}"
+    printf 'p95_limit_ms=%s\n' "${p95_limit_ms:-unmeasured}"
   } >"$out_dir/environment.txt"
 }
 
@@ -616,8 +701,8 @@ write_verdict() {
     printf 'baseline_s=%s\n' "$baseline"
     printf 'sample_interval_s=%s\n' "$sample_interval"
     printf 'baseline_samples=%s\n' "$baseline_count"
-    printf 'baseline_p95_ms=%s\n' "${baseline_median:-unmeasured}"
-    printf 'p95_limit_ms=%s\n' "${p95_limit:-unmeasured}"
+    printf 'baseline_p95_ms=%s\n' "${baseline_p95_ms:-unmeasured}"
+    printf 'p95_limit_ms=%s\n' "${p95_limit_ms:-unmeasured}"
     printf 'p95_rule=min(max_ms, median_baseline_ms*factor+allowance_ms)\n'
     printf 'p95_factor=%s\n' "$factor"
     printf 'p95_allowance_ms=%s\n' "$allowance"
@@ -640,11 +725,11 @@ print_final() {
   reasons_dedup=$(dedupe_reasons)
   if [ "$verdict" = 'PASS' ]; then
     printf 'CUTOVER: PASS colour=%s baseline_p95_ms=%s p95_limit_ms=%s samples=%s max_p95_ms=%s fivexx=0 observe=%ss evidence=%s\n' \
-      "$colour" "$baseline_median" "$p95_limit" "$(sample_count)" "$(max_p95)" "$observe" "$out_dir"
+      "$colour" "$baseline_p95_ms" "$p95_limit_ms" "$(sample_count)" "$(max_p95)" "$observe" "$out_dir"
   else
     printf 'CUTOVER: RED (%s) colour=%s baseline_p95_ms=%s p95_limit_ms=%s samples=%s max_p95_ms=%s fivexx_max=%s release_exit=%s evidence=%s\n' \
-      "${reasons_dedup:-none}" "$colour" "${baseline_median:-unmeasured}" \
-      "${p95_limit:-unmeasured}" "$(sample_count)" "$(max_p95)" "$(max_fivexx)" \
+      "${reasons_dedup:-none}" "$colour" "${baseline_p95_ms:-unmeasured}" \
+      "${p95_limit_ms:-unmeasured}" "$(sample_count)" "$(max_p95)" "$(max_fivexx)" \
       "$release_status" "$out_dir"
   fi
 }
@@ -711,7 +796,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if ! "$curl_bin" -sf --max-time 5 "$prom_url/-/ready" >/dev/null 2>&1; then
-  fail "prometheus_not_ready:$prom_url"
+  fail "prometheus_not_ready:$prom_display"
 fi
 
 load_cmd=("$load_runner" --scenario steady --out-dir "$out_dir/load" --base-url "$load_base")
@@ -722,6 +807,7 @@ printf '== starting steady load: %s\n' "${load_cmd[*]}"
 set -m
 "${load_cmd[@]}" >>"$out_dir/load.log" 2>&1 &
 load_pid=$!
+load_pgid=$load_pid
 load_status='starting'
 
 warm_deadline=$((SECONDS + start_timeout))
@@ -741,8 +827,13 @@ while :; do
   w_five=$(prom_query "$fivexx_query")
   w_p95=$(prom_query "$p95_query")
   w_rate=$(prom_query "$rate_query")
+  w_p95_ms=''
+  case "$w_p95" in
+    '' | NaN) ;;
+    *) w_p95_ms=$(seconds_to_ms "$w_p95") ;;
+  esac
   printf '%s\t%s\t%s\t%s\t\t\t1\t0\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${w_five:-}" "${w_p95:-}" "${w_rate:-}" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${w_five:-}" "$w_p95_ms" "${w_rate:-}" \
     >>"$warmup_tsv"
   if [ -n "$w_five" ] && gt "$w_five" 0.000001; then
     fail "fivexx=$w_five before the cutover"
@@ -752,7 +843,7 @@ while :; do
     break
   fi
   if [ "$SECONDS" -ge "$warm_deadline" ]; then
-    fail "no measured p95 under load within ${start_timeout}s (fivexx=${w_five:-none} p95=${w_p95:-none} rate=${w_rate:-none})"
+    fail "no measured p95 under load within ${start_timeout}s (fivexx=${w_five:-none} p95=${w_p95_ms:-none}ms rate=${w_rate:-none})"
   fi
   sleep "$sample_interval"
 done
@@ -789,16 +880,18 @@ $SAMPLE_P95"
   [ "$((SECONDS - baseline_start))" -ge "$baseline" ] && break
 done
 
-baseline_median=$(printf '%s\n' "$baseline_values" | sort -n |
+baseline_p95_s=$(printf '%s\n' "$baseline_values" | sort -n |
   awk '{ v[NR] = $1 } END {
-      if (NR % 2) printf "%.3f", v[(NR + 1) / 2];
-      else printf "%.3f", (v[NR / 2] + v[NR / 2 + 1]) / 2
+      if (NR % 2) printf "%.6f", v[(NR + 1) / 2];
+      else printf "%.6f", (v[NR / 2] + v[NR / 2 + 1]) / 2
     }')
-p95_limit=$(awk -v b="$baseline_median" -v f="$factor" -v a="$allowance" -v m="$p95_max" \
-  'BEGIN { l = b * f + a; if (l > m) l = m; printf "%.3f", l }')
+baseline_p95_ms=$(seconds_to_ms "$baseline_p95_s")
+p95_limit_s=$(awk -v b="$baseline_p95_s" -v f="$factor" -v a="$allowance" -v m="$p95_max" \
+  'BEGIN { l = b * f + a / 1000; max = m / 1000; if (l > max) l = max; printf "%.6f", l }')
+p95_limit_ms=$(seconds_to_ms "$p95_limit_s")
 
 printf '== baseline p95=%sms (%s samples), limit=%sms; releasing %s for %ss\n' \
-  "$baseline_median" "$baseline_count" "$p95_limit" "$colour" "$observe"
+  "$baseline_p95_ms" "$baseline_count" "$p95_limit_ms" "$colour" "$observe"
 printf '== release: %s %s --observe %s %s\n' "$release_cmd" "$colour" "$observe" \
   "${release_args[*]:-}"
 
@@ -810,6 +903,16 @@ sampler_pid=$!
   tee "$out_dir/release.log"
 release_status=${PIPESTATUS[0]}
 stop_sampler
+
+# The release returns after its own window. Take one more sample so a breach
+# in the last seconds is judged instead of falling between two ticks.
+final_elapsed=$(( $(date +%s) - obs_start ))
+collect_sample
+sample_breaches
+sample_row "$samples_tsv" "$final_elapsed"
+if [ -n "$SAMPLE_BREACHES" ]; then
+  record_breaches
+fi
 
 finalize 0
 if [ "$evidence_written" -eq 1 ] && [ -s "$out_dir/verdict.txt" ] &&
