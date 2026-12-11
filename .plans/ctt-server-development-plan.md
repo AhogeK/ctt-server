@@ -2223,7 +2223,7 @@ end note
 | 部署机 | 家庭网络内的自建主机（Ubuntu，**4 vCPU / 32 GB / 916 GB（84% 可用）**，Docker 29.9.3 + Compose v5.7.0）；LAN 地址见私密运维记录。**威胁模型（你确认）**：家庭 LAN 视为可信边界，路由器不转发任何入站端口，**唯一的外部入口是接入机上的隧道** |
 | 部署机现状（P0.13 后） | 从 LAN 可直连 `5432` / `6379` / `8080` / `8181`（Redis 需口令）；PostgreSQL 与 Redis 只监听回环 + LAN，8080/8181 仍由 Docker 发布；`ufw` 服务单元为 active，但规则未启用（`ENABLED=no`）；`nftables` 未启用 |
 | 数据现状 | 开发与联调仍共用开发库 `ctt_server`，生产库 `ctt_server_prod` 已独立；Redis 本地/开发 db0、生产 db2，db1 留给其他服务 |
-| 本服务入口（P7.1 现状） | `ctt.ahogek.com` → 接入机 nginx 443；仅 `/ctt-server/` 走 `127.0.0.1:18080` → frps → frpc `18080` → 部署机 `127.0.0.1:18080`（edge 容器）→ blue `18081` / green `18082`。根 `/` 留给未来前端，当前返回 404，不反代后端 |
+| 本服务入口（P7.1 规划） | `ctt.ahogek.com` → 接入机 nginx 443；仅 `/ctt-server/` 走 `127.0.0.1:18080` → frps → frpc `18080` → 部署机 `127.0.0.1:18080`（edge 容器）→ blue `18081` / green `18082`。根 `/` 留给未来前端，不反代后端（仓库现版 vhost 的 `location /` 仍反代全站，收窄动作见 P7.1） |
 
 #### 运行时拓扑
 
@@ -2473,7 +2473,7 @@ sequenceDiagram
 ##### P7 对外接入（P7.1–P7.5）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
-| P7.1 | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload | `dig` 指向正确；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 走通，`http://` 同路径返回 301；根路径不再由后端伪造 200；响应带应用下发的 HSTS；接入机 `ctt-access.log` 出现真实客户端地址；应用日志 `clientIp` 不再是隧道地址而是该客户端；`18080` 从公网不可达 | 中 |
+| P7.1 | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload。仓库现版 vhost 的 `location /` 仍把全站 `proxy_pass` 到 `ctt_edge`，本条把后端入口收窄到 `/ctt-server/` | `dig` 指向正确；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 走通，`http://` 同路径返回 301；根 `/` 不再进入后端链路（vhost 只反代 `/ctt-server/`，未部署前端时由接入机返回 404）；响应带应用下发的 HSTS；接入机 `ctt-access.log` 出现真实客户端地址；应用日志 `clientIp` 不再是隧道地址而是该客户端；`18080` 从公网不可达 | 中 |
 | P7.2 | GitHub OAuth：dev App（loopback 回调，优先 `http://127.0.0.1:8080/...`）+ prod App（`https://ctt.ahogek.com/ctt-server/...`）；若改代码显式传 `redirect_uri`，可合并为单 App | 生产登录成功；本地登录不回归 | 中 |
 | P7.3 | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 生产跨域请求通过；Cookie 带 `Secure`；响应头不含占位 origin | 中 |
 | P7.4 | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 无 token 的注册/重置请求返回 `SECURITY_006`；带真实 token 通过 | 中 |
