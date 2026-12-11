@@ -121,8 +121,8 @@ assert_response_status_and_hsts() {
     local label=$1 expected=$2 response=$3 status count
     status=$(printf '%s\n' "$response" | head -1 | awk '{print $2}')
     [ "$status" = "$expected" ] || fail "$label expected $expected, got $status"
-    count=$(printf '%s\n' "$response" | grep -ci '^Strict-Transport-Security:')
-    [ "$count" = 1 ] || fail "$label ($status) carried $count HSTS headers, expected exactly 1"
+    count=$(printf '%s\n' "$response" | tr -d '\r' | grep -Fxi "$hsts" | wc -l | tr -d ' ')
+    [ "$count" = 1 ] || fail "$label ($status) carried $count exact '$hsts' headers, expected exactly 1"
 }
 
 assert_status_and_hsts() {
@@ -145,8 +145,8 @@ proxied=$(curl -sk --max-time 10 -D - -o /dev/null \
     "$base_https/ctt-server/api/v1/config/public") || fail 'proxied request failed'
 status=$(printf '%s\n' "$proxied" | head -1 | awk '{print $2}')
 [ "$status" = 200 ] || fail "proxied request expected 200, got $status"
-count=$(printf '%s\n' "$proxied" | grep -ci '^Strict-Transport-Security:')
-[ "$count" = 1 ] || fail "proxied response carried $count HSTS headers, expected exactly 1"
+count=$(printf '%s\n' "$proxied" | tr -d '\r' | grep -Fxi "$hsts" | wc -l | tr -d ' ')
+[ "$count" = 1 ] || fail "proxied response carried $count exact '$hsts' headers, expected exactly 1"
 
 
 upstream_503=$(curl -sk --max-time 10 -D - -o /dev/null \
@@ -166,15 +166,28 @@ done
 [ -n "$rate_response" ] || fail 'the rate limiter never answered 429'
 assert_response_status_and_hsts "rate limit" 429 "$rate_response"
 
-# The rate-limit zone is shared memory; restart the vhost so the outage test
-# below is not answered by the bucket the flood just exhausted.
+# The rate-limit zone is shared memory; restart the vhost so the maintenance
+# assertion below is not answered by the bucket the flood just exhausted.
 docker restart "$nginx_container" >/dev/null
+# A restart reassigns the ephemeral host ports behind `-p 127.0.0.1::...`, so
+# rediscover them before reusing the URLs.
+http_port=$(docker port "$nginx_container" 80/tcp | head -1 | sed 's/.*://')
+https_port=$(docker port "$nginx_container" 443/tcp | head -1 | sed 's/.*://')
+[ -n "$http_port" ] && [ -n "$https_port" ] || fail 'could not rediscover the published ports'
+base_http="http://127.0.0.1:$http_port"
+base_https="https://127.0.0.1:$https_port"
+
+answered=0
 for _ in $(seq 1 30); do
     if curl -sk --max-time 2 -o /dev/null "$base_https/"; then
+        answered=1
         break
     fi
     sleep 0.5
 done
+[ "$answered" = 1 ] || fail 'nginx did not answer after restart'
 
+docker stop "$upstream_container" >/dev/null
+assert_status_and_hsts "$base_https/ctt-server/api/v1/config/public" 503
 
 printf 'edge-nginx-hsts: PASS\n'
