@@ -1,6 +1,7 @@
 <!--
-PR titles use Conventional Commits, for example `fix(readiness): bound dependency probes`.
-Issue titles stay descriptive; Conventional prefixes apply to commits and pull requests only.
+PR titles are descriptive. An area or type prefix such as `fix:`, `release:` or `sessions:` is allowed but
+optional; Conventional Commits are not required for PR titles.
+Commit messages use Conventional Commits. Issue titles stay descriptive, with type/area/priority labels.
 Use these headings as written: Summary, Verification, Residual risk.
 -->
 
