@@ -9,6 +9,16 @@
 # deleted gate command therefore leaves an invocation missing and turns this
 # test red — the mutation cases at the end prove that.
 set -euo pipefail
+
+# `git -C` only changes directory: GIT_DIR and its companions are exported by
+# git hooks for the checkout they run in, and they override it. Left in place,
+# the fixture repositories below would be initialized, staged and committed
+# inside the invoking worktree instead of the temporary directory.
+sanitize_git_env() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_NAMESPACE \
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+}
+sanitize_git_env
 cd "$(git rev-parse --show-toplevel)"
 
 fail() { printf 'preflight-scope: FAIL %s\n' "$1" >&2; exit 1; }
@@ -100,6 +110,7 @@ STUB
 # is the complete set of steps that ran.
 probe_run() {
   local source=$1 probe=$2 repo log out
+  sanitize_git_env
   case_no=$((case_no + 1))
   repo="$fixture/repo-$case_no"
   log="$fixture/invocations-$case_no"
@@ -107,6 +118,8 @@ probe_run() {
   : >"$log"
   mkdir -p "$repo"
   git -C "$repo" init -q
+  [ "$(git -C "$repo" rev-parse --absolute-git-dir)" = "$(cd "$repo" && pwd -P)/.git" ] ||
+    fail "$repo is not the repository the fixture writes to"
   git -C "$repo" config user.email preflight-scope@example.invalid
   git -C "$repo" config user.name 'preflight scope test'
   git -C "$repo" config commit.gpgsign false
@@ -200,5 +213,26 @@ grep -vF 'run: ./scripts/drills/verify.sh' .github/workflows/ci.yml >"$mutated_s
 if check_ci "$mutated_step" 2>/dev/null; then
   fail 'a deleted CI gate step still passed the wiring check'
 fi
+
+# A git hook exports its repository's environment for the checkout it judges.
+# `git -C` does not undo that, so the sanitizer must: with every variable that
+# can redirect git at this worktree set, a probe still has to leave it intact.
+invoking_git_dir=$(git rev-parse --absolute-git-dir)
+invoking_common_dir=$(git rev-parse --git-common-dir)
+head_before=$(git rev-parse HEAD)
+status_before=$(git status --porcelain)
+export GIT_DIR="$invoking_git_dir" \
+  GIT_WORK_TREE="$PWD" \
+  GIT_INDEX_FILE="$invoking_git_dir/index" \
+  GIT_COMMON_DIR="$invoking_common_dir" \
+  GIT_NAMESPACE=scope-regression \
+  GIT_OBJECT_DIRECTORY="$invoking_common_dir/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$invoking_common_dir/objects"
+expect_both scripts/preflight.sh 'scripts/load/probe.txt' 'an exported repository environment'
+sanitize_git_env
+[ "$(git rev-parse HEAD)" = "$head_before" ] ||
+  fail 'the fixture committed into the invoking worktree'
+[ "$(git status --porcelain)" = "$status_before" ] ||
+  fail 'the fixture changed the invoking worktree'
 
 printf 'preflight-scope: PASS\n'
