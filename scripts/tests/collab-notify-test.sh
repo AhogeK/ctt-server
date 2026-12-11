@@ -110,6 +110,22 @@ fake_skipped() {
   if [ -e "$fake_payload" ] || [ -e "$fake_args" ]; then fail_case "$1" 'curl was called'; else pass; fi
 }
 
+collab_token=test-token
+assert_no_token_leak() {
+  local label=$1
+  assert_not_contains "$label: token printed" "$LAST_OUTPUT" "$collab_token"
+  if [ -e "$fake_payload" ]; then
+    assert_not_contains "$label: token in payload" "$(cat "$fake_payload")" "$collab_token"
+  else
+    pass
+  fi
+  if [ -e "$fake_args" ]; then
+    assert_not_contains "$label: token in arguments" "$(cat "$fake_args")" "$collab_token"
+  else
+    pass
+  fi
+}
+
 if bash -n "$notifier"; then pass; else fail_case 'notifier parses' "$notifier"; fi
 
 if ruby -ryaml -e '
@@ -139,6 +155,32 @@ if ruby -ryaml -e '
   end
   abort "cancel-in-progress must be true" unless concurrency["cancel-in-progress"] == true
   abort "permissions must be contents: read" unless cfg["permissions"] == { "contents" => "read" }
+
+  steps = cfg.dig("jobs", "notify", "steps")
+  abort "the notify job has no steps" unless steps.is_a?(Array)
+  notify = steps.find { |step| step["name"] == "Send the event to Telegram" }
+  abort "the Telegram step is missing" unless notify
+  expected_env = {
+    "TELEGRAM_BOT_TOKEN" => "${{ secrets.TELEGRAM_BOT_TOKEN }}",
+    "TELEGRAM_CHAT_ID" => "${{ secrets.TELEGRAM_CHAT_ID }}",
+    "EVENT_NAME" => "${{ github.event_name }}",
+    "EVENT_ACTION" => "${{ github.event.action }}",
+    "REPOSITORY" => "${{ github.repository }}",
+    "ACTOR" => "${{ github.actor }}",
+    "SUBJECT_NUMBER" => "${{ github.event.pull_request.number || github.event.issue.number }}",
+    "SUBJECT_TITLE" => "${{ github.event.pull_request.title || github.event.issue.title }}",
+    "SUBJECT_URL" => "${{ github.event.pull_request.html_url || github.event.issue.html_url }}",
+    "REVIEW_STATE" => "${{ github.event.review.state }}"
+  }
+  actual_env = notify["env"] || {}
+  missing_env = expected_env.keys - actual_env.keys
+  extra_env = actual_env.keys - expected_env.keys
+  abort "notify env is missing #{missing_env.inspect}" unless missing_env.empty?
+  abort "notify env has unexpected keys #{extra_env.inspect}" unless extra_env.empty?
+  expected_env.each do |key, value|
+    abort "notify env #{key}=#{actual_env[key].inspect}" unless actual_env[key] == value
+  end
+  abort "the step does not run the notifier" unless notify["run"].to_s.strip == "./scripts/ci/notify-collaboration.sh"
 ' "$workflow"; then
   pass
 else
@@ -156,30 +198,14 @@ assert_file_lacks 'notifier does not use eval' "$notifier" '(^|[^[:alnum:]_])eva
 assert_file_lacks 'notifier does not require jq' "$notifier" '(^|[^[:alnum:]_])jq([[:space:]]|$)'
 assert_file_lacks 'notifier does not call gh' "$notifier" '(^|[^[:alnum:]_])gh[[:space:]]'
 
-for token in \
-  'github.event_name' \
-  'github.event.action' \
-  'github.repository' \
-  'github.actor' \
-  'github.event.pull_request.number' \
-  'github.event.issue.number' \
-  'github.event.pull_request.title' \
-  'github.event.issue.title' \
-  'github.event.pull_request.html_url' \
-  'github.event.issue.html_url' \
-  'github.event.review.state' \
-  'secrets.TELEGRAM_BOT_TOKEN' \
-  'secrets.TELEGRAM_CHAT_ID' \
-  './scripts/ci/notify-collaboration.sh'; do
-  assert_contains 'workflow wiring' "$(cat "$workflow")" "$token"
-done
-
+docs_text=$(tr '\n' ' ' <"$docs")
 for term in collab-notify.yml pull_request_review review_requested ready_for_review \
-  issue_comment 'Projects v2'; do
-  assert_contains 'docs cover the event boundary' "$(cat "$docs")" "$term"
+  issue_comment 'Projects v2' 'merge conflict' 'queued or in flight' \
+  'already completed' 'base repository'; do
+  assert_contains 'docs cover the event boundary' "$docs_text" "$term"
 done
 
-# Missing credentials: say so once, send nothing, succeed. A fork runs this way.
+# Missing credentials: say so once, send nothing, succeed. A fork PR runs this way.
 reset_fake
 run_notifier \
   EVENT_NAME=pull_request EVENT_ACTION=opened REPOSITORY=acme/repo ACTOR=octocat \
@@ -198,6 +224,7 @@ run_notifier \
 if [ "$LAST_STATUS" -eq 0 ]; then pass; else fail_case 'bot comment exits 0' "exit=$LAST_STATUS"; fi
 assert_contains 'bot comment is skipped' "$LAST_OUTPUT" 'Skipping issue comment from github-actions[bot]'
 fake_skipped 'bot comment sends nothing'
+assert_no_token_leak 'bot comment'
 
 # A pull request opened by automation is still collaboration.
 reset_fake
@@ -207,6 +234,7 @@ run_notifier \
   ACTOR='renovate[bot]' SUBJECT_NUMBER=2 SUBJECT_TITLE='Bump' \
   SUBJECT_URL=https://github.test/acme/repo/pull/2
 fake_ran 'bot pull request is announced'
+assert_no_token_leak 'bot pull request'
 
 # A title with spaces, a newline and an ampersand stays one encoded field.
 title=$'Title with spaces\nand a second & line'
@@ -231,9 +259,7 @@ assert_contains 'event, number and action are encoded' "$text_value" 'pull+reque
 assert_contains 'actor is encoded' "$text_value" 'actor%3A+octocat'
 assert_contains 'link is encoded' "$text_value" 'https%3A%2F%2Fgithub.test%2Facme%2Frepo%2Fpull%2F42'
 assert_contains 'notifier uses form encoding' "$(cat "$fake_args")" '--data-urlencode'
-assert_not_contains 'token is not in the message' "$payload" 'test-token'
-assert_not_contains 'token is not printed' "$LAST_OUTPUT" 'test-token'
-assert_not_contains 'token is not an argument' "$(cat "$fake_args")" 'test-token'
+assert_no_token_leak 'pull request notification'
 assert_contains 'token reaches curl through stdin' "$(cat "$fake_stdin")" 'https://api.telegram.org/bottest-token/sendMessage'
 
 # A submitted review carries its state, and that state is a message field.
@@ -246,6 +272,7 @@ run_notifier \
 payload=$(cat "$fake_payload")
 assert_contains 'review event is labelled' "$payload" 'review+%2342+submitted'
 assert_contains 'review state is included' "$payload" 'review%3A+approved'
+assert_no_token_leak 'review notification'
 
 # A human comment on an issue is collaboration and is announced.
 reset_fake
@@ -257,6 +284,7 @@ run_notifier \
 payload=$(cat "$fake_payload")
 assert_contains 'human issue comment is announced' "$payload" 'issue+comment+%237+created'
 assert_contains 'commenter is included' "$payload" 'actor%3A+alice'
+assert_no_token_leak 'issue comment'
 
 printf '%d checks, %d failure(s)\n' "$checks" "$failures"
 if [ "$failures" -ne 0 ]; then
