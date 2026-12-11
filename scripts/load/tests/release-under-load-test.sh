@@ -78,7 +78,15 @@ assert_pid_file_stopped() {
 }
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/ctt-cutover-test.XXXXXX")
-trap 'rm -rf "$fixture"' EXIT
+holder_pid=''
+cleanup_fixture() {
+  if [ -n "${holder_pid:-}" ]; then
+    kill "$holder_pid" 2>/dev/null || true
+    wait "$holder_pid" 2>/dev/null || true
+  fi
+  rm -rf "$fixture"
+}
+trap cleanup_fixture EXIT
 
 # A minimal checkout with the wrapper and its real configuration, plus stubs at
 repo="$fixture/repo"
@@ -280,8 +288,48 @@ printf '%s\n' "$*" >>"${FAKE_PGREP_LOG:-/dev/null}"
 exit 1
 STUB
 chmod +x "$poison_bin/pgrep"
+cat >"$poison_bin/flock" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_FLOCK_LOG:-/dev/null}"
+exit 2
+STUB
+chmod +x "$poison_bin/flock"
+flock_log="$fixture/flock-calls"
 pgrep_log="$fixture/pgrep-calls"
 device='3f2a1b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c'
+
+# The wrapper takes flock(1) only when CTT_CUTOVER_LOCK_FILE is set. The CI
+# runner has util-linux; macOS does not, so a real flock(2) is bridged through
+# Python when needed. Both forms the wrapper and these tests use are supported.
+lock_bin_dir="$fixture/lock-bin"
+mkdir -p "$lock_bin_dir"
+lock_tool=''
+if command -v flock >/dev/null 2>&1 &&
+  [ "$(command -v flock)" != 'flock' ]; then
+  ln -s "$(command -v flock)" "$lock_bin_dir/flock"
+  lock_tool="$lock_bin_dir/flock"
+elif command -v python3 >/dev/null 2>&1; then
+  cat >"$lock_bin_dir/flock" <<'STUB'
+#!/usr/bin/env bash
+# flock(1) subset backed by Python's flock(2), for hosts without util-linux.
+set -u
+[ "${1:-}" = '-n' ] && [ $# -ge 2 ] || exit 2
+exec python3 -c '
+import fcntl, sys
+target = sys.argv[1]
+try:
+    if target.isdigit():
+        fcntl.flock(int(target), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        with open(target, "a+b") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    raise SystemExit(1)
+' "$2"
+STUB
+  chmod +x "$lock_bin_dir/flock"
+  lock_tool="$lock_bin_dir/flock"
+fi
 
 run_cmd() {
   output=$("$@" 2>&1)
@@ -335,6 +383,58 @@ start_case() {
     "FAKE_CURL_QUERY_LOG=$curl_queries"
     "FAKE_CURL_ARGS_LOG=$curl_args"
   )
+}
+
+wait_for_path() {
+  local path=$1 deadline=$((SECONDS + 5))
+  while [ ! -e "$path" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.05
+  done
+}
+
+lock_free() {
+  "$lock_tool" -n "$1" true 2>/dev/null
+}
+wait_for_lock_busy() {
+  local lock=$1 deadline=$((SECONDS + 5))
+  while lock_free "$lock"; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.05
+  done
+}
+wait_for_lock_free() {
+  local lock=$1 deadline=$((SECONDS + 5))
+  while ! lock_free "$lock"; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.05
+  done
+}
+
+# Hold the lock from another process, the way the P5.1 nightly wrapper does:
+# fd 9 is opened and locked, then the process sleeps with it open.
+start_lock_holder() {
+  local lock=$1 ready=$2
+  : >"$lock"
+  rm -f "$ready"
+  PATH="$lock_bin_dir:$PATH" bash -c '
+    exec 9>"$1" || exit 1
+    flock -n 9 || exit 1
+    : >"$2"
+    exec sleep 30
+  ' _ "$lock" "$ready" &
+  holder_pid=$!
+  wait_for_path "$ready" ||
+    fail_case 'the test lock holder starts' "no ready marker: $ready"
+}
+stop_lock_holder() {
+  local lock=$1
+  [ -n "${holder_pid:-}" ] || return 0
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  holder_pid=''
+  wait_for_lock_free "$lock" ||
+    fail_case 'the test lock is released' "lock still busy: $lock"
 }
 
 evil="$fixture/evil-command"
@@ -968,6 +1068,112 @@ run_cmd env "CTT_LOAD_API_KEY=$api_key" "CTT_LOAD_DEVICE_ID=$device" \
   "$warmup_runner" --base-url http://user:secret@127.0.0.1:28080/ctt-server --k6 "$fake_k6"
 assert_status 'a warmup URL with credentials is refused' 2
 assert_not_contains 'the warmup URL secret is not printed' 'secret'
+
+# --- shared host lock with the P5.1 nightly -------------------------------
+
+# Local runs are lock-free: no lock variable, no lock work, no lock binary.
+start_case lock-local
+run_cmd env "${common[@]}" "PATH=$poison_bin:$PATH" "FAKE_FLOCK_LOG=$flock_log" \
+  "$script" green --observe 1 --out-dir "$out"
+assert_status 'a local run without CTT_CUTOVER_LOCK_FILE takes no host lock' 0
+assert_contains 'the local run still passes' 'CUTOVER: PASS'
+assert_file_absent 'local mode never invokes flock' "$flock_log"
+assert_file_contains 'the evidence records that no lock was used' \
+  'load_lock=none' "$out/environment.txt"
+
+if [ -z "$lock_tool" ]; then
+  printf 'release-under-load-test: SKIP lock cases (flock and python3 are unavailable)\n' >&2
+else
+  start_case lock-relative
+  run_cmd env "${common[@]}" "CTT_CUTOVER_LOCK_FILE=relative.lock" \
+    "$script" green --observe 1 --out-dir "$out"
+  assert_status 'a relative lock path is a usage error' 2
+  assert_contains 'the lock path must be absolute' 'must be an absolute path'
+  assert_file_absent 'no load starts for a relative lock path' "$load_args"
+
+  start_case lock-env-file
+  host_lock="$case_dir/staging.lock"
+  : >"$host_lock"
+  printf 'CTT_CUTOVER_LOCK_FILE=%s\n' "$host_lock" >"$case_dir/lock.env"
+  run_cmd env "${common[@]}" "PATH=$lock_bin_dir:$PATH" \
+    "$script" green --observe 1 --env "$case_dir/lock.env" --out-dir "$out"
+  assert_status 'a lock named by the env file is honoured' 0
+  assert_file_contains 'the env-file lock is recorded in the evidence' \
+    "load_lock=$host_lock" "$out/environment.txt"
+
+  start_case lock-missing-dir
+  host_lock="$fixture/no-such-dir/staging.lock"
+  run_cmd env "${common[@]}" "PATH=$lock_bin_dir:$PATH" \
+    "CTT_CUTOVER_LOCK_FILE=$host_lock" "$script" green --observe 1 --out-dir "$out"
+  assert_status 'an unopenable lock is a dependency failure' 3
+  assert_contains 'the open failure names the lock' 'cannot open the load lock'
+  assert_file_absent 'no load starts without an open lock' "$load_args"
+
+  start_case lock-error
+  host_lock="$case_dir/staging.lock"
+  run_cmd env "${common[@]}" "PATH=$poison_bin:$PATH" "FAKE_FLOCK_LOG=$flock_log" \
+    "CTT_CUTOVER_LOCK_FILE=$host_lock" "$script" green --observe 1 --out-dir "$out"
+  assert_status 'a flock error is not treated as a conflict' 3
+  assert_contains 'the flock failure is named' 'flock failed'
+  assert_file_absent 'no load starts after a flock error' "$load_args"
+
+  start_case lock-busy
+  host_lock="$case_dir/staging.lock"
+  holder_ready="$case_dir/holder.ready"
+  start_lock_holder "$host_lock" "$holder_ready"
+  run_cmd env "${common[@]}" "PATH=$lock_bin_dir:$PATH" \
+    "CTT_CUTOVER_LOCK_FILE=$host_lock" "$script" green --observe 1 --out-dir "$out"
+  assert_status 'a held host lock is a skip' 75
+  assert_contains 'the skip is visible' 'SKIP: staging load lock busy'
+  assert_contains 'the skip names the lock' "$host_lock"
+  assert_not_contains 'a skipped run never prints the key' "$api_key"
+  assert_file_absent 'no load starts while the lock is held' "$load_args"
+  assert_file_absent 'no release starts while the lock is held' "$release_args"
+  assert_file_absent 'no evidence is written for a skipped run' "$out"
+  stop_lock_holder "$host_lock"
+
+  start_case lock-acquired
+  host_lock="$case_dir/staging.lock"
+  : >"$host_lock"
+  env "${common[@]}" "PATH=$lock_bin_dir:$PATH" \
+    "CTT_CUTOVER_LOCK_FILE=$host_lock" "$script" green --observe 1 --out-dir "$out" \
+    >"$case_dir/wrapper.log" 2>&1 &
+  wrapper_pid=$!
+  if wait_for_path "$load_pid"; then
+    pass
+  else
+    fail_case 'the load starts under a free host lock' 'no load pid file'
+  fi
+  if wait_for_lock_busy "$host_lock"; then
+    pass
+  else
+    fail_case 'the lock is held during the baseline' 'lock was free'
+  fi
+  if wait_for_path "$marker"; then
+    pass
+  else
+    fail_case 'the release starts under the lock' 'no release marker'
+  fi
+  if lock_free "$host_lock"; then
+    fail_case 'the lock stays held through the release' 'lock was free'
+  else
+    pass
+  fi
+  wait "$wrapper_pid"
+  status=$?
+  output=$(cat "$case_dir/wrapper.log")
+  assert_status 'a run under a free host lock exits zero' 0
+  assert_contains 'the acquisition is logged' 'staging load lock acquired'
+  assert_contains 'the locked run passes' 'CUTOVER: PASS'
+  assert_file_contains 'the evidence records the lock path' \
+    "load_lock=$host_lock" "$out/environment.txt"
+  assert_not_contains 'the locked run never prints the key' "$api_key"
+  if wait_for_lock_free "$host_lock"; then
+    pass
+  else
+    fail_case 'the lock is released when the wrapper exits' 'lock still busy'
+  fi
+fi
 
 # --- inherited environment must not decide the result ---------------------
 

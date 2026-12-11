@@ -64,6 +64,15 @@
 # evidence and messages have any userinfo removed; the API key is never
 # printed.
 #
+# On the staging host the wrapper takes the shared host load lock before any
+# evidence or load work, so a P5.2 cutover cannot overlap the P5.1 nightly.
+# CTT_CUTOVER_LOCK_FILE names the lock (/run/lock/ctt-load/staging.lock on the
+# staging host). Both sides take a non-blocking flock: a busy lock is a visible
+# SKIP, never a waiting run. The lock covers the baseline, the warmup, the
+# release, the trailing sample and the cleanup traps. When the variable is
+# unset the wrapper runs locally and never invokes flock; do not also wrap the
+# command in ctt-staging-load-lock, the in-script acquisition replaces it.
+#
 # curl, the pinned load runner and the pinned release are dependencies: a
 # missing or non-executable one exits 3 before anything starts. A release or
 # runner path that does not resolve to its pinned file is a usage error, and so
@@ -129,12 +138,18 @@ Environment:
   CTT_CUTOVER_RELEASE and CTT_CUTOVER_LOAD_RUNNER are the environment form of
   --release and --load-runner and are pinned the same way.
   CTT_CUTOVER_CURL_BIN overrides curl (tests only).
+  CTT_CUTOVER_LOCK_FILE=/run/lock/ctt-load/staging.lock takes the shared host
+  lock that serializes this run with the P5.1 nightly. Unset or empty keeps a
+  local run lock-free and never invokes flock. A busy lock prints a SKIP line
+  and exits 75 before anything starts; an unusable lock exits 3.
 
 Output:
   one CUTOVER: PASS|RED line and the evidence path. PASS requires the release
   to exit 0, zero 5xx, a measured p95 at or below the explicit limit, the load
   alive through the window, at least one observation sample and a window that
   lasted the requested observation seconds.
+  A busy host lock (CTT_CUTOVER_LOCK_FILE) exits 75 with no evidence and no
+  load or release; a held lock is never waited on.
 EOF
 }
 
@@ -200,6 +215,29 @@ resolve_executable() {
     return 0
   fi
   return 1
+}
+# Take the shared host lock that serializes the P5.1 nightly and this cutover.
+# Both sides use a non-blocking flock on the same file, so a conflict is a
+# skip, never a wait. fd 9 stays open for the rest of the script: the baseline,
+# warmup, release, trailing sample and cleanup traps all run while it is held.
+# Only called when CTT_CUTOVER_LOCK_FILE is set; a local run never locks.
+acquire_load_lock() {
+  local lock_bin lock_rc
+  lock_bin=$(resolve_executable flock) ||
+    die_dependency 'flock is required by CTT_CUTOVER_LOCK_FILE and was not found'
+  exec 9>"$lock_file" ||
+    die_dependency "cannot open the load lock: $lock_file"
+  "$lock_bin" -n 9
+  lock_rc=$?
+  case "$lock_rc" in
+    0) printf 'release-under-load: staging load lock acquired: %s\n' "$lock_file" >&2 ;;
+    1)
+      printf 'release-under-load: SKIP: staging load lock busy (%s); refusing to run concurrently\n' \
+        "$lock_file" >&2
+      exit 75
+      ;;
+    *) die_dependency "flock failed on $lock_file (exit $lock_rc)" ;;
+  esac
 }
 # Resolve a path's symlinks and print an absolute path, without requiring it to
 # be executable. Used to pin the two commands to files in this checkout.
@@ -364,6 +402,7 @@ curl_bin=${CTT_CUTOVER_CURL_BIN:-curl}
 release_requested=${release_arg:-${CTT_CUTOVER_RELEASE:-deploy/staging/release.sh}}
 runner_requested=${runner_arg:-${CTT_CUTOVER_LOAD_RUNNER:-scripts/load/run.sh}}
 k6_bin=${k6_arg:-}
+lock_file=${CTT_CUTOVER_LOCK_FILE:-}
 
 require_uint 'observe' "$observe"
 [ "$observe" -ge 1 ] || die_usage 'observe must be at least 1 second'
@@ -388,6 +427,12 @@ require_uint 'warmup timeout' "$warmup_timeout"
 [ "$warmup_timeout" -ge 1 ] || die_usage 'warmup timeout must be at least 1 second'
 require_uint 'warmup settle' "$warmup_settle"
 require_uint 'p95 grace' "$p95_grace"
+if [ -n "$lock_file" ]; then
+  case "$lock_file" in
+    /*) ;;
+    *) die_usage "CTT_CUTOVER_LOCK_FILE must be an absolute path: $lock_file" ;;
+  esac
+fi
 
 load_is_duration "$load_duration" ||
   die_usage "load duration must be a k6 duration such as 30s, 10m or 1h: $load_duration"
@@ -501,6 +546,11 @@ export CTT_LOAD_WARMUP_MAX_P95_MS="$p95_max"
 export CTT_LOAD_WARMUP_VUS="${CTT_LOAD_VUS:-10}"
 export CTT_LOAD_WARMUP_INTERVAL_S="${CTT_LOAD_POLL_INTERVAL_S:-15}"
 export CTT_WARMUP_K6="$k6_bin"
+# Serialize with the P5.1 nightly before creating evidence or starting any
+# child. The descriptor stays open through cleanup, so the whole run holds it.
+if [ -n "$lock_file" ]; then
+  acquire_load_lock
+fi
 
 started_utc=$(date -u +%Y%m%dT%H%M%SZ)
 run_id=$(date -u +%Y%m%dT%H%M%SZ)
@@ -797,6 +847,7 @@ write_environment() {
     printf 'probe_job=%s\n' "$CTT_PROBE_JOB"
     printf 'load_base_url=%s\n' "$load_base"
     printf 'load_runner=%s\n' "$load_runner"
+    printf 'load_lock=%s\n' "${lock_file:-none}"
     printf 'load_duration=%s\n' "$load_duration"
     printf 'release_command=%s\n' "$release_cmd"
     printf 'release_observe_s=%s\n' "$observe"
