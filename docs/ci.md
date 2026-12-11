@@ -639,7 +639,9 @@ review triggers use the pull request's own definition.
 
 GitHub also skips `pull_request` workflows while the pull request has a merge
 conflict, so an `opened`, `ready_for_review` or `closed` event in that state
-delivers nothing. Issue, comment and review events are not skipped this way.
+delivers nothing. `pull_request_review` runs from the same pull request merge
+ref and can be suppressed by the same conflict. Issue and comment events are
+not skipped this way.
 
 GitHub exposes no workflow trigger for Projects v2 changes. Moving a card
 between columns or editing a field therefore notifies nobody; the table above
