@@ -18,10 +18,13 @@ import java.util.concurrent.TimeoutException;
  * a bounded budget.
  *
  * <p>Boot's database and Redis indicators call straight through to their clients. A stopped
- * database makes {@code getConnection} wait for Hikari's connection timeout; a stopped Redis makes
- * {@code INFO} wait for Lettuce's command timeout. Both are longer than the readiness probe's
- * 4-second client timeout, so the probe records no response at all instead of seeing the {@code
- * OUT_OF_SERVICE} it needs to stop routing traffic.
+ * database makes {@code getConnection} wait for Hikari's connection timeout (30s under the
+ * local/staging profile, 20s in production); a stopped Redis makes {@code INFO} wait for Lettuce's
+ * command timeout (60s under the local/staging profile, 2s in production). The database waits and
+ * the local/staging Redis wait exceed the readiness probe's 4-second client timeout, so without a
+ * bound the probe records no response at all instead of seeing the {@code OUT_OF_SERVICE} it needs
+ * to stop routing traffic. The 1-second wrapper bounds Redis in production as well, where its
+ * client timeout is already 2s.
  *
  * <p>The bound applies to the {@code db} and {@code redis} contributors wherever they are
  * evaluated, including the primary health endpoint. Liveness does not include either contributor,
