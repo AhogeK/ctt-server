@@ -29,7 +29,7 @@ class CorsConfigTest {
                         List.of(SITE),
                         List.of(SITE),
                         List.of("GET", "POST"),
-                        List.of("Content-Type"),
+                        List.of("Content-Type", "X-XSRF-TOKEN"),
                         List.of("Authorization"),
                         true,
                         3600);
@@ -59,5 +59,7 @@ class CorsConfigTest {
         assertThat(configuration.checkOrigin("https://sub.ctt.ahogek.com")).isNull();
         assertThat(configuration.checkOrigin("http://ctt.ahogek.com")).isNull();
         assertThat(configuration.checkOrigin(null)).isNull();
+        assertThat(configuration.checkHeaders(List.of("X-XSRF-TOKEN")))
+                .containsExactly("X-XSRF-TOKEN");
     }
 }
