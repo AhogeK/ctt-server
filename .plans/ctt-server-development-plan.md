@@ -28,7 +28,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P3.9 已交付（P3.8 为生产首发与回滚，P3.9 为生产审计保留基线实测）；P3.10 ✅，P3.11 为 180 天稳态定时复测；P4.1–P4.6 已交付，P5–P7 未开工（公网入口与接入机 vhost 上线在 P7.1） | 2026-12-09 生产 `audit_logs` 已建表、180 天策略生效，零删除 sweep 可核对；运行时基础镜像 OS 包安全刷新见 P4.6 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P4.6、P6.1–P6.4 已交付；P5.1 harness 与一次性真实证据已取得但夜间任务未装（仍 🚧）、P5.2 真实 staging 切流 RED（绿侧 p95 505.359 ms 尾部，仍 🚧）、P5.3 ✅ 6/6、P3.11 定时复测；P7.1 公网入口已上线但接入机 vhost 仍是合并前修订，P7.3/P7.4 代码已交付、生产验收未做，P7.2/P7.5 生产门未做 | 2026-12-11 P5/P6/P7 状态行按真实证据收口；版本 0.125.0 |
 
 ## 🗺️ 计划总览
 
@@ -85,8 +85,8 @@ left side
 *** staging 预演栈 ✅（P3.6：一份脚本两套栈，发布 + 回滚 + 恢复在同一次彩排里）
 *** 发布链余项 🚧（P3.10 依赖自动升级 ✅；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
 *** 备份、恢复演练与密钥轮换 ✅（P4.1–P4.6，含基础镜像 OS 包安全刷新）
-*** 压测与故障演练 ⬜（P5.1–P5.3）
-*** Runbook 与对外接入 ⬜（P6–P7）
+*** 压测与故障演练 🚧（P5.1 🚧 一次性真实 PASS，夜间 timer/key/首跑待完成；P5.2 🚧 真实切流 RED，绿侧 p95 505.359 ms，慢请求根因待查；P5.3 ✅ 6/6，frpc 断开已在操作窗演练）
+*** Runbook 与对外接入 🚧（P6 ✅；P7.1 已上线待 vhost 修订重装，P7.2–P7.5 生产门待做）
 ** 候选功能（待单独评估）⬜
 *** 统计接口开放调用
 *** 个人统计 Card
@@ -277,7 +277,7 @@ end note
 
 ## 🗺️ 第二阶段以后：功能开发大纲
 
-> 基础建设之后的能力面：认证闭环、邮件、OAuth、API Key、设备、会话同步、统计与排行、个人设置都已在下面逐阶段展开并交付。本部分保留每阶段的原始目标、子任务与验收，作为决策溯源；尚未展开的只剩运维与可观测性的 P1–P7。
+> 基础建设之后的能力面：认证闭环、邮件、OAuth、API Key、设备、会话同步、统计与排行、个人设置都已在下面逐阶段展开并交付。本部分保留每阶段的原始目标、子任务与验收，作为决策溯源；运维与可观测性 P0–P7 已全部展开，剩余验收门见阶段表。
 
 ### 🔐 认证闭环 — 细化开发计划✅
 
@@ -2223,7 +2223,7 @@ end note
 | 部署机 | 家庭网络内的自建主机（Ubuntu，**4 vCPU / 32 GB / 916 GB（84% 可用）**，Docker 29.9.3 + Compose v5.7.0）；LAN 地址见私密运维记录。**威胁模型（你确认）**：家庭 LAN 视为可信边界，路由器不转发任何入站端口，**唯一的外部入口是接入机上的隧道** |
 | 部署机现状（P0.13 后） | 从 LAN 可直连 `5432` / `6379` / `8080` / `8181`（Redis 需口令）；PostgreSQL 与 Redis 只监听回环 + LAN，8080/8181 仍由 Docker 发布；`ufw` 服务单元为 active，但规则未启用（`ENABLED=no`）；`nftables` 未启用 |
 | 数据现状 | 开发与联调仍共用开发库 `ctt_server`，生产库 `ctt_server_prod` 已独立；Redis 本地/开发 db0、生产 db2，db1 留给其他服务 |
-| 本服务入口（P7.1 规划） | `ctt.ahogek.com` → 接入机 nginx 443；仅 `/ctt-server/` 走 `127.0.0.1:18080` → frps → frpc `18080` → 部署机 `127.0.0.1:18080`（edge 容器）→ blue `18081` / green `18082`。根 `/` 留给未来前端，不反代后端（仓库现版 vhost 的 `location /` 仍反代全站，收窄动作见 P7.1） |
+| 本服务入口（P7.1 已上线，待重装当前修订） | `ctt.ahogek.com` → 接入机 nginx 443；仅 `/ctt-server/` 走 `127.0.0.1:18080` → frps → frpc `18080` → 部署机 `127.0.0.1:18080`（edge 容器）→ blue `18081` / green `18082`。根 `/` 留给未来前端，不反代后端（仓库 vhost 已收窄为只反代 `/ctt-server/`；接入机安装的是合并前修订，重装见 P7.1） |
 
 #### 运行时拓扑
 
@@ -2457,27 +2457,27 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P5.1 | k6 三场景：稳态轮询、单设备 106 页排空（含出口带宽实测）、排行榜读峰值 | 夜间任务输出 p95、带宽与阈值判定 | 中 |
-| P5.2 | 部署期零 5xx：压测同时做一次蓝绿发布 | 5xx = 0、p95 无尖峰 | 高 |
-| P5.3 | 故障演练：停 DB、停 Redis、`kill -9` 应用、磁盘写满、outbox 卡死、**frpc 断开** | 六种场景各一份实测记录 | 高 |
+| P5.1 🚧 | k6 三场景：稳态轮询、单设备 106 页排空（含出口带宽实测）、排行榜读峰值；`deploy/load/`（三场景、阈值 runner、nightly wrapper）与 `scripts/load/` 已交付 | 2026-12-11 真实 staging（`ctt-staging` blue）一次性运行三场景全部 PASS：steady p95 82.384 ms / 200 请求 / 0 错误；drain p95 29.844 ms、106/106 页、48,447,583 B、123.804 Mbps；leaderboard p95 31.575 ms / 41 请求 / 0 错误。Prometheus pull 计数 +200/+106、Hikari pending 0、drain 峰值 CPU ≈0.29；负载 key 需在创建时授予 `READ`+`SYNC`（首轮 leaderboard 403 后仅扩 scope）。证据 `.omp/acceptance/p5-real-run/`。**缺口**：夜间 timer 未安装；负载 key 创建流程尚未固化 `READ`+`SYNC`；尚无一次由 timer 触发的夜间运行。完成需安装 timer、以 `READ`+`SYNC` 创建并校验 key，并取得一次定时运行的 p95/带宽/阈值判定。 | 中 |
+| P5.2 🚧 | 部署期零 5xx：压测同时做一次蓝绿发布；`scripts/load/release-under-load.sh` 与 env example 已交付，PASS 需 release 零退出、5xx = 0、p95 在限内、load 全程存活且窗口内至少一个真实采样 | 真实 staging 切流已执行且 RED（2026-12-11 14:38:10Z–14:41:03Z）：10 VUs / 120 请求，server 5xx = 0，`probe_success = 1`、edge 200、load 10/10 存活；baseline p95 64.522 ms、限 146.783 ms，绿侧最后两次 497.958 / 505.359 ms（release per-slot 0.505696 s，k6 独立 p95 502.305 ms），release 在 50 s/300 s 中止并回切 blue，wrapper 覆盖率 101 s/300 s；最终 blue 服务、green 健康空转。慢请求根因尚未隔离，p95 尾部是当前门；不因 5xx = 0 判绿。证据 `.worktrees/p5-real-run/.omp/acceptance/p5-real-run/p5-2-real-cutover-20261211T142515Z/evidence.md`。 | 高 |
+| P5.3 ✅ 6/6 | 故障演练：停 DB、停 Redis、`kill -9` 应用、磁盘写满、outbox 卡死、**frpc 断开**；六个 drill 与 guard/self-check 已交付 | 六种场景均有实测记录：outbox-stuck green（gauge 0→362→366→0、60 行标记清理为 0）；stop-db / stop-redis 首轮 RED（readiness 8 次 HTTP 000、从未 503；判定 bug 由 #120 修复，应用侧 30 s/60 s 阻塞由 #125 收敛为约 2 s），修复后同栈 green（readiness 1 s 内 503、liveness/API 200、无重启，run `20261211T135819Z-596080` / `20261211T135831Z-596932`）；kill-app green（host PID SIGKILL，RestartCount 0→1，15 s 后 readiness 200）；disk-full 特权模式 green（32 MiB loop ext4、24 MiB 填满、ENOSPC、host floor 未破；非特权调用因 root-owned mount 失败，已记录）；frpc-disconnect green（operator 批准窗口，run `20261211T145229Z-673422`：stop frpc 后公网 7/7 探针→0、TunnelDown pending、本地应用 200；start frpc 后 3 s 内公网 200、7/7、告警 inactive、exit 0）。公网 503 维护页与 1 分钟内 firing 仍由验收标准单独跟踪；P5.2 的 RED 由 issue #130 跟踪。证据 `.omp/acceptance/p5-real-run/` 与 `.omp/acceptance/p5-3/frpc-disconnect/20261211T145229Z-673422/`。 | 高 |
 
 ##### P6 文档与收口（P6.1–P6.4）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P6.1 | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | 新人按 runbook 能完成一次发布 | 低 |
-| P6.2 | README 与 `docs/` 索引更新 | 链接可达 | 低 |
-| P6.3 | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 状态改为 completed，`memory-bank` 同批更新 | 低 |
-| P6.4 | 安全与运维文档收口：补 `SECURITY.md`（漏洞上报渠道与响应时限）；`docs/security-architecture.md` 与 `docs/api-governance.md` 已覆盖分层与限流，不再重复写；runbook 见 P6.1 | `SECURITY.md` 存在且含联系方式；runbook 覆盖六类故障 | 低 |
+| P6.1 ✅ | `docs/ops-runbook.md`（英文，进 master）：部署、回滚、隧道恢复、告警处置、备份恢复、密钥轮换、故障对照 | `#108` 已交付新人发布 walkthrough、隧道恢复与六类故障矩阵，并保留告警、备份、密钥轮换章节；`docs/ops-runbook.md` 与 `SECURITY.md` 均已在 master（`origin/master` 核对）。仅 README 文档索引随本阶段收口 PR 进入 master；`.plans` 与 `memory-bank` 状态账本属 AI 内容，留在 develop，不进 master。 | 低 |
+| P6.2 ✅ | README 与 `docs/` 索引更新 | README 文档表已含 runbook、pgbackrest、CI、key rotation、email delivery；本次再补 `SECURITY.md`；仓库无 markdown/link checker，相对链接按 PR #108 的逐条解析结果记录。 | 低 |
+| P6.3 ✅ | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 本 PR 以 `0.125.0` 收口 P5–P7 状态行，并同批更新 `progress.md`/`activeContext.md`；P5.1 夜间任务、P5.2 p95 尾部、P7 的缺口保留为 🚧。 | 低 |
+| P6.4 ✅ | 安全与运维文档收口：补 `SECURITY.md`（漏洞上报渠道与响应时限）；`docs/security-architecture.md` 与 `docs/api-governance.md` 已覆盖分层与限流，不再重复写；runbook 见 P6.1 | `#106` 交付 `SECURITY.md`：邮箱私密渠道、响应时限、报告证据与 in-scope targets；runbook 六类故障矩阵见 P6.1；两份既有安全文档未重复扩写。 | 低 |
 
 ##### P7 对外接入（P7.1–P7.5）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
-| P7.1 | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload。仓库现版 vhost 的 `location /` 仍把全站 `proxy_pass` 到 `ctt_edge`，本条把后端入口收窄到 `/ctt-server/` | `dig` 指向正确；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 走通，`http://` 同路径返回 301；根 `/` 不再进入后端链路（vhost 只反代 `/ctt-server/`，未部署前端时由接入机返回 404）；响应带应用下发的 HSTS；接入机 `ctt-access.log` 出现真实客户端地址；应用日志 `clientIp` 不再是隧道地址而是该客户端；`18080` 从公网不可达 | 中 |
-| P7.2 | GitHub OAuth：dev App（loopback 回调，优先 `http://127.0.0.1:8080/...`）+ prod App（`https://ctt.ahogek.com/ctt-server/...`）；若改代码显式传 `redirect_uri`，可合并为单 App | 生产登录成功；本地登录不回归 | 中 |
-| P7.3 | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 生产跨域请求通过；Cookie 带 `Secure`；响应头不含占位 origin | 中 |
-| P7.4 | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 无 token 的注册/重置请求返回 `SECURITY_006`；带真实 token 通过 | 中 |
-| P7.5 | **Passkey 与二次验证凭据切正式**：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`（prod 配置无默认值，缺了会启动失败）；`TOTP_ENCRYPTION_KEY` 换成正式随机密钥（仓库里的开发后备值是公开常量，prod 已禁用它）；确认恢复码的 `recovery-code-count`（默认 10）与“一次性消费”语义。**rp-id 是长期承诺：改它会让已注册的 Passkey 全部失效 ⇒ 必须在正式域名首次上线前定死** | 生产 Passkey 注册 + 登录成功；恢复码能完成二次验证且用后失效 | 中 |
+| P7.1 🚧 | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload。仓库 vhost 的 `location /` 已收窄为只反代 `/ctt-server/` | 2026-12-11 已上线并取得公网证据：A 记录经 Google DoH 核对，certbot 证书签发（到期 2027-03-11），渲染 vhost 装入 `conf.d`、`nginx -t` 与 reload 通过；`http://…/ctt-server/api/v1/config/public` 301、`https://` 200、根 `/` 404、应用 HSTS 存在、公网 18080 超时、access log 与 `clientIp` 出现真实非隧道地址。**缺口**：接入机安装的是合并前修订（worktree `5969dc3b`），未含 #110/#113 的 vhost/HSTS 收口，需按当前 develop 重新渲染安装并复核。证据 `.omp/acceptance/p7-1-shared-origin/evidence.md`。 | 中 |
+| P7.2 🚧 | GitHub OAuth：dev App（loopback 回调，优先 `http://127.0.0.1:8080/...`）+ prod App（`https://ctt.ahogek.com/ctt-server/...`）；若改代码显式传 `redirect_uri`，可合并为单 App | 生产 App、回调与真实登录尚未执行或取证；本地 dev App 回归未在本轮验证。 | 中 |
+| P7.3 🚧 | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 代码已交付（#113）：CSRF cookie `Path=/`/`Secure`/`SameSite=Strict`、refresh cookie path 由 context-path 推导、CORS 允许 `X-XSRF-TOKEN`、边缘自生成响应统一 HSTS；`CorsConfigTest`/`CsrfCookieConfigTest`/`SecurityPropertiesTest` 与边缘 HSTS 容器测试通过。生产跨域与 Cookie 验收未执行。 | 中 |
+| P7.4 🚧 | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 启动校验与 secret 挂载已交付（#115），resend 验证也要求 token（#112）：prod 缺 key、占位或官方测试 key 时启动失败，`HCAPTCHA_SECRET_KEY` 走文件 secret。生产 site key/secret、无 token 拒绝与真实 token 通过尚未验收。 | 中 |
+| P7.5 🚧 | **Passkey 与二次验证凭据切正式**：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`（prod 配置无默认值，缺了会启动失败）；`TOTP_ENCRYPTION_KEY` 换成正式随机密钥（仓库里的开发后备值是公开常量，prod 已禁用它）；确认恢复码的 `recovery-code-count`（默认 10）与“一次性消费”语义。**rp-id 是长期承诺：改它会让已注册的 Passkey 全部失效 ⇒ 必须在正式域名首次上线前定死** | 生产 `PASSKEY_RP_ID`/origins、`TOTP_ENCRYPTION_KEY` 与恢复码验收尚未执行；rp-id 必须在正式域名首次上线前定死，本轮不改。 | 中 |
 
 > 状态列含义：**✅ 已完成** · **🚧 部分完成**（缺口写在条目里）· 未标记 = 未开工。
 
@@ -2495,27 +2495,27 @@ sequenceDiagram
 - [x] 测试告警 1 分钟内到达 Telegram（P2.3，真实 bot 与私聊/群两个 chat 均实测收到 FIRING）
 - [ ] PR 上 CI 全绿；人为坏用例与人为密钥串分别被测试与 gitleaks 挡住
 - [ ] 镜像以 digest 部署；`docker inspect` 里看不到任何密钥
-- [ ] 压测下完成一次蓝绿发布：5xx = 0，p95 无尖峰，旧色在宽限内退出
+- [ ] 压测下完成一次蓝绿发布：5xx = 0，p95 无尖峰，旧色在宽限内退出（P5.2：真实 staging 切流已执行但 RED——绿侧 p95 505.359 ms vs 限 146.783 ms，release 50 s 中止并回切 blue；验收门不变）
 - [ ] 任取时间点做 PITR：`audit_logs`、`coding_sessions` 行数与基准差值为 0
-- [ ] 六种故障演练各有一份实测记录与恢复动作
+- [x] 六种故障演练各有一份实测记录与恢复动作（P5.3 6/6；frpc run `20261211T145229Z-673422`：公网 7/7→0、TunnelDown pending、本地 200，恢复 7/7、inactive、exit 0）
 - [ ] 生产与开发使用不同库名、不同角色、不同 Redis 库号；PG/Redis 从 LAN 外不可达
 - [ ] 两机时钟偏差 < 1 s；prod 含 `password=` 的日志在 JSON 输出里已打码
 - [ ] 全量测试不回归（当前基线 1784 tests / 0 failures / 1 skipped，2026-11-15；发布提交时按最新数字复判）
 - [x] 本地一条命令起全栈：`./deploy/local/up.sh` 后 `http://127.0.0.1:18080/ctt-server/actuator/health` = 200；`--profile obs` 起 Prometheus/Grafana/blackbox，两条探针 target 全 up；Grafana 预置面板 `CTT local stack` 可查到 `probe_success = 1`（首启约 3 分钟：Grafana 13 先逐个安装 app-platform API 才绑定 3000）
-- [ ] `dig ctt.ahogek.com` 指向接入机公网地址；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 返回 200/301，证书由 Let's Encrypt 签发且剩余 > 14 天；根 `/` 留给前端，不作为后端验收
+- [x] `dig ctt.ahogek.com` 指向接入机公网地址；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 返回 200/301，证书由 Let's Encrypt 签发且剩余 > 14 天；根 `/` 留给前端，不作为后端验收（2026-12-11：DoH A 记录、证书到期 2027-03-11、http 301 / https 200、根 404；证据 `.omp/acceptance/p7-1-shared-origin/evidence.md`）
 - [ ] 生产 GitHub 登录回调命中 `https://ctt.ahogek.com/ctt-server/api/v1/auth/oauth/github/callback`；本地 dev App 登录不回归
 - [ ] Resend 真实投递 20 封：SPF/DKIM/DMARC 全通过；坏地址只尝试 1 次；outbox 无卡死
 - [ ] Passkey 在 `ctt.ahogek.com` 完成注册与登录；hCaptcha 通过；生产 CORS 只放行真实前端 origin
-- [ ] 生产环境 `HCAPTCHA_SITE_KEY` 为空时启动失败（或至少有一条告警覆盖）；无 token 的注册请求返回 `SECURITY_006`，带真实 token 通过
+- [ ] 生产环境 `HCAPTCHA_SITE_KEY` 为空时启动失败（或至少有一条告警覆盖）；无 token 的注册请求返回 `SECURITY_006`，带真实 token 通过（启动 guard 与文件 secret 已交付 #115；生产 key 与真实 token 未验收）
 - [ ] 恢复码能完成一次二次验证且用后失效；用尽后可重新生成；`TOTP_ENCRYPTION_KEY` 不是仓库里的开发后备值
 - [ ] `PASSKEY_RP_ID` 与前端 origin 同注册域，Passkey 注册与登录均成功；上线后 rp-id 未再变更
-- [ ] 应用看到的客户端 IP 是真实公网来源（`audit_logs` 与 `last_login_ip` 不是 `127.0.0.1` 或容器 IP）
+- [ ] 应用看到的客户端 IP 是真实公网来源（`audit_logs` 与 `last_login_ip` 不是 `127.0.0.1` 或容器 IP）（P7.1 部分证据：nginx access log 与应用 `clientIp` 已见非回环、非隧道地址；`audit_logs.ip_address` 与 `users.last_login_ip` 的数据库断言仍待验收）
 - [ ] 生产登录态 Cookie 带 `Secure`（`X-Forwarded-Proto: https` 在整条链上生效）
 - [ ] frps 控制端口从公网不可达；`2024/tcp` 用途确认或关闭
 - [ ] 生产 `/swagger-ui.html`、`/v3/api-docs` 返回 404；`GITHUB_CLIENT_ID` / `HCAPTCHA_SITE_KEY` 任一缺失时启动失败
 - [ ] `./gradlew check` 会执行覆盖率校验：人为把覆盖率降到阈值以下应当失败
 - [x] 请求日志能按 `userId` 过滤，且请求结束后 MDC 无残留（`UserMdcIntegrationTest` 3 例：认证请求带 UUID、匿名请求保持 anonymous 且不残留上一请求的值、条款网关 403 也归属到用户）
-- [ ] `SECURITY.md` 存在并写明漏洞上报渠道
+- [x] `SECURITY.md` 存在并写明漏洞上报渠道（邮箱私密渠道）
 
 #### 风险与重访
 
@@ -2523,7 +2523,7 @@ sequenceDiagram
 | --- | --- | --- |
 | frp 是单点 | 隧道断开即全站不可用 | systemd 自启 + 中断告警 + runbook 一键恢复；记录为架构限制 |
 | 部署机整机断电或断网 | 本机观测与告警一起消失 | UPS、开机自启、外部免费拨测；不声称已覆盖 |
-| 部署机出口带宽未知 | 106 页排空可能受上行带宽限制 | P5.1 实测；已开协商压缩，JSON 体积约为原来的十分之一 |
+| 部署机出口带宽未知 | 106 页排空可能受上行带宽限制；P5.1 的 123.804 Mbps 是 staging 回环的服务器出口，不是公网上行 | 公网出口带宽仍未实测；已开协商压缩，JSON 体积约为原来的十分之一 |
 | Jenkins 与生产争资源 | 一次大构建可把应用挤到 OOM | 容器 `mem_limit`/`cpus`、错峰、生产 compose 独立项目 |
 | 接入机只有 1 核 961 MB | 任何多余常驻进程都可能触发 OOM | 只跑 nginx + frps；日志上限；配置变更前先看 `free -m` |
 | 控制端口对公网开放 | 已开 TLS + 48 位 token + 端口白名单，但 7000 仍对 `Anywhere`；家庭出口 IP 若为动态，按 IP 白名单会中断隧道 | 先确认出口 IP 是否固定；不固定则维持现状并监控失败登录日志 |
@@ -2539,7 +2539,7 @@ sequenceDiagram
 | OAuth 回调只有一个生效 | 省略 `redirect_uri` 时 GitHub 只用第一个回调地址（单 App 可存 10 个） | 先按两 App 落地；若合并单 App，须代码显式传 `redirect_uri`，换 token 时也要传 |
 | DNS 传播与记录冲突 | 新记录与既有 blog/blogapi 记录并存 | 只增不改；先 `dig` 核对再签证书 |
 | 前缀被重写导致回调 404 | `proxy_pass` 带 URI 会截断 `/ctt-server` | 明确写 `proxy_pass http://127.0.0.1:18080;`（不带路径） |
-| hCaptcha 未配置时静默放行 | `CaptchaService` 在 `site-key` 为空时只 warn 后跳过；prod 未覆盖该配置 ⇒ 生产可能没有验证码而不自知 | P7.4 补启动校验或 prod 强制配置；验收用「无 token 应被拒」证明 |
+| hCaptcha 未配置时静默放行 | 基础配置下 `site-key` 为空仍会跳过校验；P7.4 的启动 guard 已交付，但生产 key 未配置前不能宣称已接入 | `#115` 在 prod 缺 key、占位或官方测试 key 时启动失败，`HCAPTCHA_SECRET_KEY` 走文件 secret；验收用「无 token 应被拒」证明 |
 | 生产暴露接口文档 | `springdoc` 在基础配置开启、prod 未关，`/swagger-ui.html` 与 `/v3/api-docs` 默认可达 | P0.16 在 prod 关闭；验收用 404 证明 |
 | CORS 占位域混进生产 | 占位 `https://ctt.example.com` 若忘记覆盖不会报错 | P0.16 改成必填并删掉占位 |
 | OAuth 生产静默不可用 | client-id/secret 为空时授权地址会带空 client_id，症状是"点了没反应" | P0.16 启动校验；验收用真实登录证明 |
@@ -2550,7 +2550,7 @@ sequenceDiagram
 | 场景 | 归属 |
 | --- | --- |
 | 隧道断链时全站不可用，且 nginx 默认回 502 | P0.8–P0.10：systemd 自启 + 503 维护页 + 隧道中断告警 |
-| 经 nginx→frps→frpc 之后客户端 IP 变成隧道地址 | P3.3 已建立信任链（配置 + 探针钉住两跳头契约）；公网链路的实测证据随 P7.1 的 vhost 上线取得（`dig`、301、HSTS、access log 真实地址、应用 `clientIp` 非隧道地址） |
+| 经 nginx→frps→frpc 之后客户端 IP 变成隧道地址 | P3.3 已建立信任链；P7.1 已取得公网 `dig`、301、HSTS、access log 真实地址与应用 `clientIp` 非隧道地址；接入机 vhost 仍是合并前修订，重装后复核两跳头与 HSTS |
 | 数据库短暂抖动时 readiness 摘掉实例，反而放大故障 | P0.7：数据库检查加超时，写明「连续 N 次失败才判定不健康」 |
 | 指标标签塞 user id / device id 导致基数爆炸 | P1.2：每个 meter 的标签集合在测试里断言上限 |
 | prod JSON 日志绕过脱敏 | P0.1：先修，再谈指标 |
