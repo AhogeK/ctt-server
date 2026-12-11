@@ -109,6 +109,7 @@
 - 附件图片当前模型可见时直接看图；不可见再用视觉工具，禁止没试过就说看不到或凭文件名猜测。
 - 资源用完关闭，持续服务后台静默启动、日志单独输出；清理只关本次启动且用户未使用的资源，禁止波及常驻 `ctt-mailpit`。截图保存到 `$HOME/Pictures/screenshots/`。
 - 浏览器自动化按证据隔离：用户 Chrome 优先 `magpie-browser` MCP group；CLI 用 `BH_OWNER` + 单工作 tab + `targetId` 清理 + 停 daemon；profile 隔离用云端 profile 或 `profile-use`；结束复查 `list_tabs`、`proc://`、自动化横幅。
+- **宿主 sudo 会话自动化**：`ctt-sudo-ops:0.0` 内用 `sudo -n -v` 每 600 秒刷新当前 pane 的时间戳，外层用 plain `&`，每轮检查 `tmux display-message -p -t "$TMUX_PANE" '#{pane_dead}'`；保留既有 `/etc/sudoers.d/ctt-sudo-cache` 的 480 分钟 fallback。sudo-rs 0.2.13 不支持 `timestamp_timeout=-1`，禁止全局 NOPASSWD 原语；pane 关闭或 guard 失败即停止，验证用 `scripts/remote-sudo.sh --command 'sudo -n -v && echo SUDO_OK'`。
 
 ## 8. 旧编号索引
 
