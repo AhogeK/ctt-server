@@ -148,9 +148,21 @@ for path in deploy/prod/prod.env deploy/edge/Caddyfile \
             deploy/prod/stack.env; do
     [ -f "$path" ] || { echo "the helper cannot see $path" >&2; exit 1; }
 done
+
+# The site key is a deployment fact, not a rendered secret: it is readable
+# before the Secrets stage runs, and a missing value fails here instead of at
+# container start. Only the outcome is printed, never the value.
+if ! grep -Eq '^HCAPTCHA_SITE_KEY=.+' deploy/prod/prod.env; then
+    echo "deploy/prod/prod.env has no non-empty HCAPTCHA_SITE_KEY" >&2
+    exit 1
+fi
+
+# HCAPTCHA_SECRET_KEY is not listed here: render.sh runs in the Secrets stage,
+# so a fresh host has no deploy/secrets/run/HCAPTCHA_SECRET_KEY yet. Secrets
+# checks it after rendering and Deploy checks what the helper can see.
 for name in DB_PASSWORD REDIS_PASSWORD JWT_SECRET_KEY \
             OAUTH_TOKEN_ENCRYPTION_KEY TOTP_ENCRYPTION_KEY \
-            GITHUB_CLIENT_SECRET HCAPTCHA_SECRET_KEY RESEND_API_KEY; do
+            GITHUB_CLIENT_SECRET RESEND_API_KEY; do
     [ -s "deploy/secrets/run/$name" ] || {
         echo "the helper cannot see the rendered secret $name" >&2
         exit 1
