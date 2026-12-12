@@ -182,6 +182,7 @@ the [Developer Handbook](docs/developer-handbook.md).
 | [Developer Handbook](docs/developer-handbook.md) | standard operations: error codes, audit events, exceptions, protected interfaces |
 | [API Governance](docs/api-governance.md) | security tiers, rate limiting and idempotency rules |
 | [Security Architecture](docs/security-architecture.md) | authentication, authorization and threat boundaries |
+| [Security Policy](SECURITY.md) | how to report a vulnerability privately, response targets and the in-scope targets |
 | [Observability](docs/observability.md) | the loopback management server, business metrics, trace correlation, the request log fields, the deployed stack, the alert rules it evaluates, the dashboards that ship with it and who gets told |
 | [Time Strategy](docs/time-strategy.md) | UTC-first time handling across the system |
 | [Case Normalization](docs/case-normalization.md) | email identity normalization |

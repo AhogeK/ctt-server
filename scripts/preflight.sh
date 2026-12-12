@@ -123,6 +123,7 @@ boundary_changed=0
 migrations_changed=0
 backup_changed=0
 staging_contract_changed=0
+collab_notify_changed=0
 gate_wiring_changed=0
 load_drills_changed=0
 if [ "$all_tree" -eq 1 ]; then
@@ -132,6 +133,7 @@ if [ "$all_tree" -eq 1 ]; then
   migrations_changed=1
   backup_changed=1
   staging_contract_changed=1
+  collab_notify_changed=1
   gate_wiring_changed=1
   load_drills_changed=1
 else
@@ -165,6 +167,11 @@ else
   # run the static contract.
   matches '^(deploy/.*/stack\.env$|deploy/lib/load-stack\.sh$|deploy/staging/(prometheus\.yml|up\.sh)$|(deploy/.*/)?docker-compose.*\.ya?ml$|\.gitignore$|scripts/tests/staging-stack-test\.sh$)' &&
     staging_contract_changed=1
+  # The collaboration notifier reads only the event payload, but its workflow,
+  # script, test and documentation are one contract; a change to any of them
+  # runs the offline test that pins it.
+  matches '^(\.github/workflows/collab-notify\.yml$|scripts/ci/notify-collaboration\.sh$|scripts/tests/collab-notify-test\.sh$|docs/ci\.md$)' &&
+    collab_notify_changed=1
   # The scope test is the gate that checks the gates: it reads this script and
   # the workflow, so editing either — or the test itself — has to run it.
   matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)' &&
@@ -214,9 +221,10 @@ wait_parallel() {
 }
 
 # A branch bound for master may carry code and user-facing documentation, and
-# nothing else: the AI workspace and the develop-only plans must not ship.
+# nothing else: the AI workspace, its generated indexes and the develop-only
+# plans must not ship.
 if [ "$master" -eq 1 ]; then
-  blocked=$(printf '%s\n' "$changed" | grep -E '^(memory-bank/|\.plans/|\.agents/|dev-docs/|docs/plans/|AGENTS\.md$)' || true)
+  blocked=$(printf '%s\n' "$changed" | grep -E '^(memory-bank/|\.plans/|\.agents/|\.claude/|dev-docs/|docs/plans/|AGENTS\.md$|SKILL_GRAPH\.md$|skills-lock\.json$)' || true)
   if [ -n "$blocked" ]; then
     echo "AI-only paths must not reach master:" >&2
     printf '%s\n' "$blocked" >&2
@@ -236,6 +244,12 @@ else
   echo "== staging stack: skipped, the range touches no stack or Compose contract"
 fi
 run "format" ./gradlew -q spotlessCheck
+if [ "$collab_notify_changed" -eq 1 ]; then
+  run "collaboration notification" ./scripts/tests/collab-notify-test.sh
+else
+  echo ""
+  echo "== collaboration notification: skipped, the range touches no notifier file"
+fi
 if [ "$boundary_changed" -eq 1 ]; then
   run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh
 else

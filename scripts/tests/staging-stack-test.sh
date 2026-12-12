@@ -257,6 +257,22 @@ grep -qF '${REDIS_EXTERNAL_PORT:-26379}' deploy/staging/docker-compose.staging.y
 grep -qF '${REDIS_PORT:-6379}' deploy/prod/docker-compose.prod.yaml ||
   fail 'the production Redis port does not come from REDIS_PORT'
 
+# The staging stack inherits the base Redis service and only renames its
+# container. That service bypasses docker-entrypoint.sh, so Docker's
+# root-owned tmpfs is never chowned for redis (uid 999): the first snapshot
+# fails with `Failed opening the temp RDB file ... Permission denied`, and
+# Redis then rejects writes as a MISCONF. The effective mount must belong to
+# the writer; a staging override may replace the list, but not drop that.
+redis_block() {
+  sed -n '/^  redis:/,/^  [a-z][a-z0-9-]*:/p' "$1"
+}
+redis_tmpfs=$(redis_block docker-compose.yaml)
+if redis_block deploy/staging/docker-compose.staging.yaml | grep -q '^    tmpfs:'; then
+  redis_tmpfs=$(redis_block deploy/staging/docker-compose.staging.yaml)
+fi
+printf '%s\n' "$redis_tmpfs" | grep -qF -- '/data:uid=999,gid=999,mode=700' ||
+  fail 'the staging Redis /data tmpfs is not mounted for redis (uid 999)'
+
 # --- rendered secrets ------------------------------------------------------
 secret_paths() {
   sed -n 's/^[[:space:]]*file:[[:space:]]*//p' "$1"

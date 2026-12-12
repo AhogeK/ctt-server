@@ -164,8 +164,12 @@ services:
     tmpfs:
       - /tmp
       # The image declares no volume and keeps its working directory in the
-      # root filesystem; the cache stays ephemeral either way.
-      - /data
+      # root filesystem; the cache stays ephemeral either way. The wrapper
+      # below bypasses docker-entrypoint.sh, so nothing chowns /data: Docker
+      # mounts tmpfs as root:root and a redis (uid 999) snapshot fails with
+      # `Failed opening the temp RDB file ... Permission denied`, after which
+      # Redis rejects every write as a MISCONF. Mount it as its writer.
+      - /data:uid=999,gid=999,mode=700
     # The image entrypoint drops privileges only when the command starts with
     # redis-server, so this wrapper writes a config on tmpfs, hands it to the
     # redis user and execs the real server: the password stays out of `ps`.

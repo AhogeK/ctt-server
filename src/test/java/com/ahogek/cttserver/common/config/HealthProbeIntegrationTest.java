@@ -75,6 +75,15 @@ class HealthProbeIntegrationTest {
     }
 
     @Test
+    @DisplayName("Should bound each readiness dependency health check")
+    void shouldBoundDependencyHealthChecks_whenReadinessGroupIsBuilt() {
+        assertThat(healthContributors.getContributor("db"))
+                .isInstanceOf(BoundedHealthIndicator.class);
+        assertThat(healthContributors.getContributor("redis"))
+                .isInstanceOf(BoundedHealthIndicator.class);
+    }
+
+    @Test
     @DisplayName("Should map a failed dependency to OUT_OF_SERVICE only for readiness")
     void shouldMapDependencyFailureToOutOfService_whenReadinessAggregates() {
         HealthEndpointGroup readiness = healthGroups.get("readiness");
