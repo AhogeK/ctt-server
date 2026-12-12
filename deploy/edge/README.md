@@ -15,7 +15,7 @@ outside.
 | Path | Served by | State |
 | --- | --- | --- |
 | `/ctt-server/` | the application, through frps → frpc → the Caddy edge | live once installed |
-| `/assets/` | the built frontend's content-hashed files, from disk | `Cache-Control: public, max-age=31536000, immutable` |
+| `/assets/` | the built frontend's content-hashed files, from disk | `Cache-Control: public, max-age=31536000, immutable`; misses are `no-store` 404s |
 | every other path | the built frontend's `index.html`, from disk | `no-cache`; unknown paths are the client-side router's, never the API's |
 
 The frontend and the API share one origin (`FRONTEND_BASE_URL = https://<host>`),
