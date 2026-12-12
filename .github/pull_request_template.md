@@ -1,8 +1,13 @@
 <!--
-PR titles are descriptive. An area or type prefix such as `fix:`, `release:` or `sessions:` is allowed but
-optional; Conventional Commits are not required for PR titles.
-Commit messages use Conventional Commits. Issue titles stay descriptive, with type/area/priority labels.
-Use these headings as written: Summary, Verification, Residual risk.
+The pull request title is a descriptive sentence: capitalize it, and do not use
+a Conventional `type(scope):` prefix. `release:` and `hotfix:` are allowed only
+when this pull request itself is one, from a `release/*` or `hotfix/*` branch in
+this repository. Commit messages use Conventional Commits; issue titles stay
+descriptive, with type/area/priority labels.
+
+Use these headings as written: Summary, Verification, Residual risk, Checklist.
+`.github/workflows/pr-contract.yml` checks the title, the headings and the
+checklist; `./scripts/tests/check-pr-contract-test.sh` tests that checker.
 -->
 
 ## Summary
@@ -24,6 +29,11 @@ Closes #
 <!-- Unverified paths, rollout and rollback steps, database or API contract changes, and follow-ups. Write "None" when there is nothing. -->
 
 ## Checklist
+
+Every item must be checked: `- [x]`. When an item genuinely does not apply, check it and append
+`N/A — <reason>`; an unchecked item means the pull request is not ready to merge. "Not run" is not
+the same as "not applicable": for a scripts-only or docs-only change, name the Java gates this
+change intentionally skips in Verification and give the reason on the item it affects.
 
 - [ ] My code follows the project's style guidelines (`./gradlew spotlessCheck` passes)
 - [ ] I have performed a self-review of my code

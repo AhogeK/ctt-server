@@ -485,6 +485,19 @@ than forward:
 ./deploy/prod/release.sh --rollback
 ```
 
+To move forward again, switch to the colour that was serving before the
+rollback. It still runs the image the deploy job verified, so the switch is the
+whole step; `./deploy/prod/release.sh <colour>` without `--image` would build
+the local checkout and replace the running container, bypassing the digest
+assertion:
+
+```bash
+./deploy/prod/switch-colour.sh <colour>
+```
+
+Only a newly published digest is a release, and it takes
+`./deploy/prod/release.sh --next --image "$IMAGE"`.
+
 A previous colour exists only after two colours have run. On a host that has
 completed just one release, `--rollback` waits up to 120 seconds for the idle
 colour's rate series, then exits with `<colour> has no rateable metrics in
@@ -523,7 +536,7 @@ conversation:
 
 | Hop | Its job |
 | --- | --- |
-| nginx on the access host (`deploy/edge/nginx/ctt-server.conf`) | terminates TLS, appends the real client to `X-Forwarded-For`, states `X-Forwarded-Proto: https` |
+| nginx on the access host (`deploy/edge/nginx/ctt-server.conf`) | terminates TLS, serves the SPA at `/`, appends the real client to `X-Forwarded-For`, states `X-Forwarded-Proto: https` |
 | Caddy edge (`deploy/edge/Caddyfile`) | trusts the tunnel peer so the chain survives, keeps stating `https`, bounds body size and timeouts |
 
 The application reads the chain right-to-left and skips only the peers listed in
@@ -587,6 +600,80 @@ tail -n 3 /var/log/nginx/ctt-access.log     # $remote_addr is the real client
 
 Both stacks keep their limits in step, so after changing either one re-run the
 two probes above rather than reading the files.
+
+## Publishing the web frontend
+
+The public hostname serves two kinds of traffic from one vhost: the API under
+`/ctt-server/` and the ctt-web build as static files at `/`. Publishing the
+frontend therefore replaces a directory on the access host; it does not touch
+the tunnel, the edge, the application or any container.
+
+Build the bundle in the ctt-web checkout:
+
+```bash
+pnpm run build
+```
+
+Create the destination once on the access host:
+
+```bash
+sudo install -d -o root -g root -m 0755 /var/www/ctt.ahogek.com
+```
+
+Publish from the build machine. The remote half of rsync runs under the access
+host's authenticated sudo: an ordinary SSH user cannot write a root-owned `0755`
+directory. Keep `--rsync-path='sudo rsync'` as one quoted argument:
+
+```bash
+rsync -az --delete --rsync-path='sudo rsync' dist/ <access-host>:/var/www/ctt.ahogek.com/
+```
+
+Keep the tree root-owned and world-readable; nginx's unprivileged worker reads
+it and nothing under it is writable by the web server:
+
+```bash
+sudo chown -R root:root /var/www/ctt.ahogek.com
+sudo find /var/www/ctt.ahogek.com -type d -exec chmod 0755 {} +
+sudo find /var/www/ctt.ahogek.com -type f -exec chmod 0644 {} +
+```
+
+`install` runs once; the publish, `chown` and `chmod` steps repeat. The command
+shape is checked by `scripts/tests/frontend-publish-command-test.sh`. A normal
+publish needs neither `nginx -t` nor a reload: nginx reads the replacement files
+on its next request. Install or change the vhost in the same change window as a
+publish, then:
+
+```bash
+sudo cp deploy/edge/nginx/ctt-server.conf /etc/nginx/conf.d/ctt-server.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+The vhost owns the cache policy. Every successful file under `/assets/` carries
+a content hash in its name and is answered `Cache-Control: public,
+max-age=31536000, immutable`; a missing asset gets its own `no-store` 404, so a
+failed request is never cached. `index.html`, `theme.js` and the other unhashed
+files are `no-cache` and revalidated on each navigation, so a publish is visible
+without a purge.
+
+`--delete` removes the previous build's hashed files: a tab still holding the old
+`index.html` can miss a chunk until its next navigation loads the new entry
+point.
+
+Verify from outside the host; unknown paths must return the SPA, never the API:
+
+```bash
+curl -sI https://<public-host>/ | head -1                       # 200
+curl -sI https://<public-host>/oauth/callback | head -1         # 200
+curl -sI https://<public-host>/no/such/route | head -1          # 200
+curl -sI https://<public-host>/ | grep -ci strict-transport-security   # 1
+curl -sI https://<public-host>/assets/<hashed-asset> | grep -i cache-control
+curl -sI https://<public-host>/assets/does-not-exist.js | grep -i cache-control  # no-store
+curl -sI https://<public-host>/ctt-server/api/v1/config/public | head -1  # 200
+```
+
+A `/` answered by the API, or an `/oauth/callback` that returns `404`, means
+`location /` is missing or still proxying: restore the static locations rather
+than pointing the root at the tunnel.
 
 ## Recovering a dropped tunnel
 

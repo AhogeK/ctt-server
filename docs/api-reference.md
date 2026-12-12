@@ -39,7 +39,7 @@ Mutating browser calls also send the double-submit token from the root-scoped `X
 | Endpoint                                 | Method | Description                                                                                                                                            |
 |------------------------------------------|--------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `/api/v1/auth/oauth/github/authorize`    | GET    | Generate CSRF state, return GitHub authorization URL. Use `?action=login` (default, public) or `?action=bind` (requires JWT)                           |
-| `/api/v1/auth/oauth/github/callback`     | GET    | Handle OAuth callback: validate state → exchange token → login/register → 302 redirect to frontend with tokens (public, 60/hour)                       |
+| `/api/v1/auth/oauth/github/callback`     | GET    | Handle OAuth callback: validate state → exchange token → login/register → 302 redirect to frontend with the access token in the fragment and the refresh token in an HttpOnly cookie (public, 60/hour) |
 | `/api/v1/auth/oauth/accounts`            | GET    | List current user's OAuth account bindings (requires JWT) — never exposes tokens, returns empty array when no bindings                                 |
 | `/api/v1/auth/oauth/accounts/{provider}` | DELETE | Unbind an OAuth provider from the current user (requires JWT) — 204 on success, 409 if it would leave the user with no login method, 404 if not linked |
 
@@ -49,8 +49,11 @@ Client → GET /authorize → {authUrl: "https://github.com/..."}
 Client → redirect user to GitHub → user authorizes
 GitHub → redirect to /callback?code=xxx&state=xxx
 Server → validate state → exchange code → get user info → login/register
-Server → 302 redirect to {frontendUrl}/oauth/callback#accessToken=...&refreshToken=...
+Server → 302 redirect to {frontendUrl}/oauth/callback#accessToken=...&termsExpired=...
 ```
+
+The refresh token is never part of the redirect URL; it is set only as the HttpOnly, SameSite=Strict
+`ctt_refresh_token` cookie scoped to the refresh endpoint.
 
 **Error Handling**: All OAuth errors redirect to `{frontendUrl}/oauth/error?code={errorCode}`.
 

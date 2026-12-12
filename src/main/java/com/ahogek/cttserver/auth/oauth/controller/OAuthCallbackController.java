@@ -226,10 +226,12 @@ public class OAuthCallbackController {
             description =
                     """
                     Receives the OAuth provider callback, validates state, exchanges code for token, \
-                    fetches user info, and performs login, registration, or BIND. Redirects to frontend \
-                    with access/refresh tokens on LOGIN success, to the bind redirect URL on BIND \
-                    success, or to an error page on failure. The BIND path never issues new tokens; \
-                    the caller's browser tokens remain byte-identical.
+                    fetches user info, and performs login, registration, or BIND. On LOGIN success, \
+                    redirects to the frontend with the access token and terms flag in the URL \
+                    fragment; the refresh token is delivered only in an HttpOnly SameSite=Strict \
+                    cookie. Redirects to the bind redirect URL on BIND success, or to an error page \
+                    on failure. The BIND path never issues new tokens; the caller's browser tokens \
+                    remain byte-identical.
                     """)
     @ApiResponses(
             value = {
@@ -353,10 +355,6 @@ public class OAuthCallbackController {
                                     "accessToken="
                                             + URLEncoder.encode(
                                                     loginResponse.accessToken(),
-                                                    StandardCharsets.UTF_8)
-                                            + "&refreshToken="
-                                            + URLEncoder.encode(
-                                                    loginResponse.refreshToken(),
                                                     StandardCharsets.UTF_8)
                                             + "&termsExpired="
                                             + loginResponse.termsExpired())

@@ -987,6 +987,26 @@ assert_status 'a warmup that cannot run is refused' 2
 assert_contains 'the missing warmup is named' 'not executable'
 assert_file_absent 'nothing is replaced for a bad warmup' "$fixture/release-stub.log"
 
+# --- the rollback hint names the verified forward path ---------------------
+
+# The colour a rollback leaves behind still runs the verified image, so the
+# hint is a switch, not a release. A release named with a colour builds this
+# checkout and never reaches the digest assertion; the hint must not offer it.
+reset_release
+run_cmd env "${release_common[@]}" CTT_RELEASE_WARMUP= \
+  "$release_cmd" --rollback --observe 1
+assert_status 'a rollback exits zero' 0
+assert_contains 'the rollback names the verified colour as a switch' \
+  'switch forward without rebuilding: ./deploy/staging/switch-colour.sh blue'
+assert_contains 'the rollback reserves release.sh for a published digest' \
+  'release a newly published image: ./deploy/staging/release.sh --next --image <digest>'
+assert_contains 'the rollback keeps the rollback-again hint' \
+  'roll back with: ./deploy/staging/release.sh --rollback'
+assert_not_contains 'the rollback no longer prints a release forward hint' \
+  'release forward with:'
+assert_not_contains 'the rollback hint never releases a colour without --image' \
+  'release.sh blue'
+
 # --- the warmup runner validates and forwards -----------------------------
 
 warmup_runner="$root/scripts/load/warmup-colour.sh"
