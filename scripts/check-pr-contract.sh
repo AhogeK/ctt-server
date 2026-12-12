@@ -31,7 +31,7 @@ Options:
   --event <path>          GitHub pull_request event payload (read with jq)
   --title <title>         pull request title
   --body <text>           pull request body
-  --body-file <path>      pull request body from a file (takes precedence)
+  --body-file <path>      pull request body from a file
   --head-ref <ref>        head branch, used to allow release:/hotfix:
   --head-repo <owner/repo> head repository
   --base-repo <owner/repo> base repository
