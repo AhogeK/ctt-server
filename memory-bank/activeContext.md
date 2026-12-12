@@ -1,5 +1,7 @@
 # Active Context
 
+- [2026-12-13] - PR #138/#141/#142 已合并 develop：SPA 同 origin vhost（含 missing-asset 无缓存 404、rsync sudo、缺 index 的 404）、回滚正向切换提示 + 回归测试、PR 标题/checklist 机器门禁；#137 coverage 补跑 1,853 tests、指令 94.81%/分支 83.45%，证据已评论。接入机 SSH 从本机与部署机均 banner timeout，前端静态文件发布与 P7.2/P7.5 登录态验收待网络/访问权限恢复；生产仍是 0.125.2 green 服务、blue 保留旧 digest。
+
 - [2026-12-12] - 并发为默认（用户要求落位）：可并行子 agent 数量没有上限；独立写集、测试、审查、调研和文档切片必须同时派发，只有真实共享写集/依赖/不可并发生产操作才串行。规则写入 AGENTS §3；主 agent 用多条并行队列替代逐项 wait。
 
 - [2026-12-12] - 0.125.2 生产发布与 P7 线上取证：Jenkins `ctt-server-prod` build #10 SUCCESS；green 运行验签 digest `ghcr.io/ahogek/ctt-server@sha256:e005bf863d9c3f22ea4a0c2983a4783bcc21a84d9e1eee9630931c81097fd6a5`，blue 保留旧 digest `756e6415…`；`--rollback` 300 s / 30 个 p95 样本 `probe_success=1`、5xx=0、p95≈2.4 ms，随后用 `switch-colour.sh green` 不重建切回；最终 green 30 s `probe_success=1`、5xx=0、p95≈5.5 ms。Jenkins 侧补齐容器内 `sops`/`cosign`/`python3` 与 docker GID 999；未启停 Docker Desktop。P7.1 公网 `config/public` 200、CORS 只回 `https://ctt.ahogek.com`、`XSRF-TOKEN` `Secure`/`SameSite=Strict`；P7.4 无 captcha token 注册返回 403 `SECURITY_006`。根 `/` 与 `/oauth/callback` 仍 404，ctt-web 前端、0.125.3 OAuth fragment 修复与 P7.2/P7.3/P7.5 登录态验收仍待。
