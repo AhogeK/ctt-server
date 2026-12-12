@@ -29,7 +29,7 @@
 
 - **统一流水线（默认）**：计划 → 评审计划 → 实施 → review 修改 → 提交推送 → PR（按需） → review PR（可多 agent 并行在 PR 交互直至关闭） → 合并结束。提交、推送、PR 创建/合并、master 写操作按流水线与本地/CI 判据执行，不再等待用户逐次授权。review 可按需多轮进行，轮数由风险与 finding 决定，不预设只审一次。
 - **唯一人工边界**：仅当用户本人输入口令/生物验证/通行密钥、MFA、必须本人登录的账号控制台操作，或必须提供只有其持有的新凭据时停下并给出最小步骤；收到结果后继续。SSH、已有认证窗口中的 sudo、SOPS/API/文件/脚本、真实发信、密钥轮换与宿主演练都由 agent 自行完成，不得以「用户侧执行」移交；凭证不得打印进会话、日志或公开仓库。
-- **一阶段一 PR、完成即闭环**：PR 的单位是一个可独立验收的小阶段，不是一个提交；阶段内允许多个原子提交。单提交 hotfix 可以存在，但不机械拆“一提交一 PR”。**commit 使用 Conventional Commits；PR 标题用描述性标题，允许 `fix:`/`release:`/`sessions:` 等前缀，不以 Conventional 作为硬要求；issue 标题必须是描述性现象/需求，不套 `fix(scope):`，类型/区域/优先级用 GitHub labels；issue 正文用 Summary/Expected/Actual/Evidence，PR 正文用 Summary/Verification/Residual risk。** PR/issue 一达到本地门、review finding 清零就立即合并/关闭；子 agent 完成标准是 finding 清零且 PR 已合并后回传。主 agent 默认留在 `develop` 做调度、看板与 PR 合并；分支、worktree 与 PR 操作交付给具名 agent。
+- **一阶段一 PR、完成即闭环**：PR 的单位是一个可独立验收的小阶段，不是一个提交；阶段内允许多个原子提交。单提交 hotfix 可以存在，但不机械拆“一提交一 PR”。**commit 使用 Conventional Commits；PR 标题必须是描述性句子，禁止 `type(scope):` 形式，只有 PR 本身是热修或发布时才可用 `hotfix:`/`release:` 前缀；issue 标题描述现象/需求，不套 `fix(scope):`，类型/区域/优先级用 GitHub labels；issue 正文用 Summary/Expected/Actual/Evidence，PR 正文用 Summary/Verification/Residual risk。** PR/issue 一达到本地门、review finding 清零就立即合并/关闭；子 agent 完成标准是 finding 清零且 PR 已合并后回传。主 agent 默认留在 `develop` 做调度、看板与 PR 合并；分支、worktree 与 PR 操作交付给具名 agent。
 - **同一切片评审收敛**：review finding 按根因汇总后一轮修完，复审沿用原 reviewer；同一根因第二轮仍不收敛即升级给主 agent 决策或换独立 owner，不得让 reviewer 与实现 agent 在同一切片无限往返。
 - 提交顺序：功能代码 → 版本号 → AI 记忆；版本提交独立且晚于代码；AI 内容单独提交但与变更同 PR。原子性一致可合并，不刷提交也不堆积。
 - **PR 基线与推送批次**：开 PR 前先 `fetch + merge/rebase develop` 一次并冻结基线；PR 开放期间 develop 新增提交必须按实际冲突范围并入，收尾前再同步一次并跑门。每轮评审先汇总全部 finding，修完只跑一次本地门、只 push 一次，复审沿用原 reviewer。提交后立刻 `git show --stat --oneline HEAD` 核对路径与代码→版本→AI 顺序；评审改了代码且晚于版本提交时补新版本提交。
@@ -111,6 +111,7 @@
 - 使用 skill 前先列同类，可同时加载多个；MCP/skill 按场景选；网络检索按工具可用性选择。
 - 附件图片当前模型可见时直接看图；不可见再用视觉工具，禁止没试过就说看不到或凭文件名猜测。
 - 资源用完关闭，持续服务后台静默启动、日志单独输出；清理只关本次启动且用户未使用的资源，禁止波及常驻 `ctt-mailpit`。截图保存到 `$HOME/Pictures/screenshots/`。
+- **Docker 是操作者的常驻资源**：不得启动、退出或重启 Docker Desktop/守护进程；需要 Docker 的检查先读现有状态，未运行就停下问用户，不得自行拉起或关闭。测试容器只清理本次创建的容器/镜像/网络。
 - 浏览器自动化按证据隔离：用户 Chrome 优先 `magpie-browser` MCP group；CLI 用 `BH_OWNER` + 单工作 tab + `targetId` 清理 + 停 daemon；profile 隔离用云端 profile 或 `profile-use`；结束复查 `list_tabs`、`proc://`、自动化横幅。
 - **宿主 sudo 会话自动化**：`ctt-sudo-ops:0.0` 内用 `sudo -n -v` 每 600 秒刷新当前 pane 的时间戳，外层用 plain `&`，每轮检查 `tmux display-message -p -t "$TMUX_PANE" '#{pane_dead}'`；保留既有 `/etc/sudoers.d/ctt-sudo-cache` 的 480 分钟 fallback。sudo-rs 0.2.13 不支持 `timestamp_timeout=-1`，禁止全局 NOPASSWD 原语；pane 关闭或 guard 失败即停止，验证用 `scripts/remote-sudo.sh --command 'sudo -n -v && echo SUDO_OK'`。
 
