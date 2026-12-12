@@ -278,8 +278,16 @@ while IFS= read -r entry; do
   fail "unchecked checklist item: $entry"
 done < <(printf '%s\n' "$body_contract" | grep -E -- "$unchecked_re" || true)
 
+# Only the Checklist section counts: a checked item under another heading does
+# not satisfy the contract. The section starts at `## Checklist` and ends at the
+# next `## ` heading.
+checklist_section=$(printf '%s\n' "$body_contract" | awk '
+  $0 == "## Checklist" { in_section = 1; next }
+  in_section && /^## / { in_section = 0 }
+  in_section { print }
+')
 checked_re="${task_item}\[[xX]\]"
-checked_count=$(printf '%s\n' "$body_contract" | grep -cE -- "$checked_re" || true)
+checked_count=$(printf '%s\n' "$checklist_section" | grep -cE -- "$checked_re" || true)
 if [ "$checked_count" -eq 0 ]; then
   fail 'the checklist has no checked items'
 fi

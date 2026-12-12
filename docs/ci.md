@@ -45,10 +45,11 @@ its base branch, and checks that the request follows the template:
   a fork branch with that name is not a release;
 - the body has `## Summary`, `## Verification`, `## Residual risk` and
   `## Checklist`;
-- no unchecked task-list item remains, the checklist has at least one checked
-  item, and a checked item that says `N/A` carries a reason (`N/A — …`,
-  `N/A - …`, `N/A: …` or `N/A (…)`). The list markers `-`, `*`, `+`, `1.` and
-  `1)` are all accepted.
+- no unchecked task-list item remains, the `## Checklist` section has at least
+  one checked item (a checked item under another heading does not count), and
+  a checked item that says `N/A` carries a reason (`N/A — …`, `N/A - …`,
+  `N/A: …` or `N/A (…)`). The list markers `-`, `*`, `+`, `1.` and `1)` are all
+  accepted.
 
 Fenced code blocks and HTML comments are ignored, so a body may quote the
 template without the quote counting as a heading or a checklist item. A fence
