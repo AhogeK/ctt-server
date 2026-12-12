@@ -79,7 +79,7 @@ async function loginWithGitHub() {
 ### 成功时的重定向地址
 
 ```
-{FRONTEND_BASE_URL}/oauth/callback?accessToken=xxx&refreshToken=yyy&termsExpired=false
+{FRONTEND_BASE_URL}/oauth/callback#accessToken=xxx&termsExpired=false
 ```
 
 参数说明：
@@ -87,8 +87,10 @@ async function loginWithGitHub() {
 | 参数             | 类型      | 说明                    |
 |----------------|---------|-----------------------|
 | `accessToken`  | string  | JWT 访问令牌，用于后续 API 调用  |
-| `refreshToken` | string  | 刷新令牌，用于续期 accessToken |
 | `termsExpired` | boolean | `true` 表示用户需要重新接受服务条款 |
+
+刷新令牌不在 URL 中。服务端会同时设置 `ctt_refresh_token` Cookie（HttpOnly、SameSite=Strict，
+Path 为刷新接口），前端无法也不需要读取它；调用刷新接口时带上 `credentials: 'include'` 即可。
 
 ### 失败时的重定向地址
 
@@ -98,21 +100,22 @@ async function loginWithGitHub() {
 
 ### 前端需要做的事
 
-在前端路由中注册 `/oauth/callback` 页面，读取 URL 查询参数：
+在前端路由中注册 `/oauth/callback` 页面，读取 URL fragment（不是 query）：
 
 ```javascript
 function handleOAuthCallback() {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(window.location.hash.slice(1));
 
   const accessToken = params.get('accessToken');
-  const refreshToken = params.get('refreshToken');
   const termsExpired = params.get('termsExpired');
   const error = params.get('code');  // 错误时走 /oauth/error，这里不会同时出现
 
-  if (accessToken && refreshToken) {
-    // 存储 token
+  // fragment 会进入浏览器历史，读取后立即擦除
+  history.replaceState(null, '', window.location.pathname);
+
+  if (accessToken) {
+    // 只存储 accessToken；refreshToken 由 HttpOnly Cookie 管理，JS 不可见
     localStorage.setItem('accessToken', accessToken);
-    localStorage.setItem('refreshToken', refreshToken);
 
     if (termsExpired === 'true') {
       // 跳转到条款接受页面
@@ -143,11 +146,10 @@ OAuth 回调返回的 token 和普通登录返回的 token 完全一样。后续
 Authorization: Bearer {accessToken}
 ```
 
-Token 刷新也走同一个接口：
+Token 刷新也走同一个接口，refreshToken 由 HttpOnly Cookie 携带（请求需 `credentials: 'include'`）：
 
 ```
 POST /api/v1/auth/refresh
-Body: { "refreshToken": "xxx" }
 ```
 
 ## 前端需要实现的页面/组件
