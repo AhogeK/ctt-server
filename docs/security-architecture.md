@@ -506,9 +506,9 @@ All responses include the following security headers, configured in `SecurityCon
 
 **HSTS at the edge.** The application emits `Strict-Transport-Security` on its own responses. The
 access-host vhost also states the same policy on responses nginx generates itself — the 80→443
-redirect, the `/ctt-server` context-root redirect, the reserved root 404, the maintenance 503, and
-the 413/429 from its body and rate limits — and passes an upstream 503 through with the header its
-hop already states. It deliberately does not add the header to other proxied `/ctt-server/`
+redirect, the `/ctt-server` context-root redirect, the frontend's static responses and 404s, the
+maintenance 503, and the 413/429 from its body and rate limits — and passes an upstream 503 through
+with the header its hop already states. It deliberately does not add the header to other proxied `/ctt-server/`
 responses, where the application's header is already present. Exactly one header reaches the
 browser per response.
 

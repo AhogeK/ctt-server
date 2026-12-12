@@ -15,22 +15,25 @@ outside.
 | Path | Served by | State |
 | --- | --- | --- |
 | `/ctt-server/` | the application, through frps → frpc → the Caddy edge | live once installed |
-| every other path | the web frontend, as a `location` to be added to this vhost | **not deployed** — answers 404 |
+| `/assets/` | the built frontend's content-hashed files, from disk | `Cache-Control: public, max-age=31536000, immutable` |
+| every other path | the built frontend's `index.html`, from disk | `no-cache`; unknown paths are the client-side router's, never the API's |
 
-The frontend is planned as the same origin as the API (`FRONTEND_BASE_URL` =
-`https://<host>`), with the API keeping its `/ctt-server` context path. A
-missing frontend must not be "fixed" by pointing `location /` at the tunnel:
-that would put the API on the origin root and leave the frontend nowhere to
-live. The root 404 is the current, honest answer until the frontend is added.
+The frontend and the API share one origin (`FRONTEND_BASE_URL = https://<host>`),
+with the API keeping its `/ctt-server` context path. The build is published to
+`/var/www/ctt.ahogek.com` on the access host; the runbook chapter "Publishing
+the web frontend" covers the build, copy, permissions and checks. A missing
+frontend must not be "fixed" by pointing `location /` at the tunnel: that would
+put the API on the origin root and shadow the SPA routes.
 
 HSTS is stated for two different kinds of response. The application emits it on
 its own responses. This vhost states it on every response nginx generates
-itself — the 80→443 redirect, the `/ctt-server` context-root redirect, the root
-404, the maintenance 503, and the 413/429 from its body and rate limits — and
-deliberately not on proxied `/ctt-server/` responses, where the application's
-header is already present. An upstream 503 passes through with the header its
-hop already states, so exactly one header reaches the browser per response.
-A frontend added later must state the policy in its own location.
+itself — the 80→443 redirect, the `/ctt-server` context-root redirect, the
+frontend's static responses and 404s, the maintenance 503, and the 413/429 from
+its body and rate limits — and deliberately not on proxied `/ctt-server/`
+responses, where the application's header is already present. An upstream 503
+passes through with the header its hop already states, so exactly one header
+reaches the browser per response. `add_header` does not merge across levels, so
+each static location repeats the header instead of inheriting it.
 
 ## What the host must already have
 
@@ -39,15 +42,22 @@ A frontend added later must state the policy in its own location.
 | nginx ≥ 1.18 | the file uses `listen … ssl http2`, which every 1.18+ release accepts; 1.25+ prints a deprecation warning and can switch to a bare `http2 on;` | `nginx -v` |
 | a certificate for the public hostname | TLS terminates here; it must exist before the file is enabled, or `nginx -t` fails | `ls /etc/letsencrypt/live/<host>/` |
 | frps listening on `127.0.0.1:18080` | the `upstream` block dials the tunnel's local end | `ss -lntp \| grep 18080` |
+| the built frontend at `/var/www/ctt.ahogek.com` | `location /` serves `index.html` and the hashed assets from here | `test -f /var/www/ctt.ahogek.com/index.html` |
 | nothing else listening on 80/443 for this name | two vhosts answering the same SNI is a silent misroute | `nginx -T \| grep -n 'server_name'` |
 
 ## Install
 
 ```bash
+sudo install -d -o root -g root -m 0755 /var/www/ctt.ahogek.com
 sudo cp nginx/ctt-server.conf /etc/nginx/conf.d/ctt-server.conf
-# replace server_name, the two certificate paths and the upstream port with this host's values
+# replace server_name, the two certificate paths, the upstream port and the root
+# with this host's values, then publish the ctt-web dist/ tree as the runbook describes
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+The frontend tree is root-owned, directories `0755` and files `0644`, so the
+unprivileged nginx worker can read it and nothing there is writable by the web
+server. Replacing files under it needs no reload; changing this file does.
 
 `/etc/nginx/conf.d/*.conf` is included from inside `http` by the Debian/Ubuntu
 and RHEL nginx packages. On a host that keeps vhosts in `sites-available`, copy
@@ -62,11 +72,13 @@ The chain the application will see is the evidence. Ask a hop what it received:
 # 1. The tunnel local end must not answer a plain client on the public interface.
 ss -lntp | grep -E ':(80|443|18080)\b'
 
-# 2. TLS-only and routing: port 80 redirects; the root is reserved; every
-#    response this vhost generates itself carries HSTS; the proxied API keeps
-#    exactly the application's one header.
+# 2. TLS-only and routing: port 80 redirects; the SPA answers the root and its
+#    own routes while a missing hashed asset stays a 404; every response this
+#    vhost generates itself carries HSTS; the proxied API keeps exactly the
+#    application's one header.
 curl -sI http://<host>/                                  | head -1   # 301
-curl -sI https://<host>/                                 | head -1   # 404
+curl -sI https://<host>/                                 | head -1   # 200
+curl -sI https://<host>/oauth/callback                   | head -1   # 200
 curl -sI https://<host>/ctt-server                       | head -1   # 301
 curl -sI https://<host>/ctt-server/api/v1/config/public | grep -ci 'strict-transport-security'  # 1
 
@@ -78,8 +90,9 @@ tail -n 5 /var/log/nginx/ctt-access.log
 
 The rendered policy is exercised without touching a host by
 `scripts/tests/edge-nginx-hsts-test.sh` (Docker and `nginx:1.27-alpine`): it renders the file with a
-self-signed certificate and a stub upstream, then checks the 301/404/413/429/503 headers and that a
-proxied response carries exactly one.
+self-signed certificate, a fixture frontend and a stub upstream, then checks the SPA routes,
+the cache headers, the 301/404/413/429/503 responses and that a proxied response carries exactly
+one HSTS header.
 
 ## What this file does **not** secure
 
