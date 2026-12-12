@@ -50,6 +50,7 @@ jobs:
       migrations: ${{ steps.classify.outputs.migrations }}
       load_drills: ${{ steps.classify.outputs.load_drills }}
       collab_notify: ${{ steps.classify.outputs.collab_notify }}
+      pr_contract: ${{ steps.classify.outputs.pr_contract }}
     steps:
       # Only a pull request needs the diff; a push answers `code=true` before
       # touching git, so cloning the history there would be pure cost.
@@ -70,6 +71,7 @@ jobs:
             echo "migrations=true" >> "$GITHUB_OUTPUT"
             echo "load_drills=true" >> "$GITHUB_OUTPUT"
             echo "collab_notify=true" >> "$GITHUB_OUTPUT"
+            echo "pr_contract=true" >> "$GITHUB_OUTPUT"
             echo "not a pull request: every gate runs"
             exit 0
           fi
@@ -79,6 +81,7 @@ jobs:
           migrations=false
           load_drills=false
           collab_notify=false
+          pr_contract=false
           while IFS= read -r file; do
             # The schema a running version must survive, plus the gates and the
             # wiring that decide whether anything checks it.
@@ -104,6 +107,16 @@ jobs:
                 collab_notify=true
                 ;;
             esac
+            # The pull request contract reads only event data, but its checker,
+            # workflow, template and documentation are one contract; editing
+            # any of them runs the offline cases that pin it.
+            case "$file" in
+              .github/workflows/pr-contract.yml | scripts/check-pr-contract.sh | \
+                scripts/tests/check-pr-contract-test.sh | \
+                .github/pull_request_template.md | docs/ci.md)
+                pr_contract=true
+                ;;
+            esac
             case "$file" in
               *.md|docs/*|.plans/*|memory-bank/*) ;;
               *) docs_only=false ;;
@@ -112,6 +125,7 @@ jobs:
           echo "migrations=$migrations" >> "$GITHUB_OUTPUT"
           echo "load_drills=$load_drills" >> "$GITHUB_OUTPUT"
           echo "collab_notify=$collab_notify" >> "$GITHUB_OUTPUT"
+          echo "pr_contract=$pr_contract" >> "$GITHUB_OUTPUT"
           if [ "$docs_only" = true ]; then
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "documentation only: the suite, the scans and the image build are skipped"
@@ -135,7 +149,7 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
-        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.collab_notify == 'true'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.collab_notify == 'true' || needs.changes.outputs.pr_contract == 'true'
 
       # The local gate and this one answer the same scope question; the test
       # fails when either loses a trigger, before Java is set up.
@@ -149,6 +163,13 @@ jobs:
       - name: Check the collaboration notifier
         if: needs.changes.outputs.collab_notify == 'true'
         run: ./scripts/tests/collab-notify-test.sh
+
+      # The pull request contract is shell too: title, headings and checklist
+      # cases that need no Java. It has its own classifier output because the
+      # template and docs/ci.md are documentation-only paths.
+      - name: Check the pull request contract
+        if: needs.changes.outputs.pr_contract == 'true'
+        run: ./scripts/tests/check-pr-contract-test.sh
 
       # The load gates and the fault drills are local-first too: their
       # self-tests need no k6, Docker or live stack, so a scenario, cutover
