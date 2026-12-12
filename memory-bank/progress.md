@@ -7,7 +7,7 @@
 
 | | |
 | --- | --- |
-| 版本 | `0.125.1`（`gradle/libs.versions.toml` 的 `appVersion`；P5 压测/演练、P6 文档收口与 P7 对外接入） |
+| 版本 | `0.125.2`（`gradle/libs.versions.toml` 的 `appVersion`；P5 压测/演练、P6 文档收口与 P7 对外接入） |
 | 运行时基础镜像安全刷新（P4.6 完成） | 运行时层在 `apt-get update` 后执行非交互 `apt-get upgrade`，再按原样安装 curl 并清理列表；CVE-2026-136270 涉及的 `libc6`/`libc-bin`/`locales` 从 `2.39-0ubuntu8.12` 升到 `2.39-0ubuntu8.13`。本工作树构建 OCI 镜像并用 pinned Trivy 扫描，`HIGH`/`CRITICAL` 为 0；证据 `.omp/acceptance/2026-12-09/p4-6-image-cve/`。不改写已完成的 P4 行，不设 Trivy suppression，不切换基础镜像。 |
 | 领域知识 | 见 [`domains/README.md`](domains/README.md)：`stats-aggregation` / `leaderboard` / `sync-protocol` / `api-contract` / `auth-lifecycle` |
 | 已交付能力 | 同步引擎（LWW + 游标 + 分页）、统计聚合、排行榜、成就系统、认证（JWT/API Key/OAuth/两步验证/通行密钥）、审计与限流（含 180 天保留策略，ADR-0002）、liveness/readiness health 探针、Prometheus 指标出口（回环管理端口）、六个业务指标（同步、限流、邮件、排行榜、审计）、W3C 追踪与 OTLP 导出、部署机观测栈（Prometheus/Alertmanager/Grafana/Loki/Tempo/Alloy + 四类 exporter，30 天保留）、日志用户维度（`userId` 进 MDC，请求结束清理）、告警规则（12 条：p95 300ms/5xx 0.5%/429/DB 池/磁盘/outbox 最老待发/排行榜陈旧/审计掉行/公网单点/隧道中断/证书 14 天/Telegram 投递失败）、Grafana 面板 as code（请求/后台/边缘与宿主机三份，随栈自动出现，每块画告警阈值的契约线）、值班路径（规则按 blast radius 定级，critical/warning 经 Alertmanager 原生 Telegram 集成投递到操作者的私聊与工作群，文件凭证、零新增依赖、已在生产通道实测送达，info 只看面板；两条抑制；投递失败本身有告警；runbook 首章 `Alerts and on-call`）、CI 质量门与供应链证据（GitHub Actions 四个 job（格式与测试、迁移兼容、密钥、供应链证据）：格式、全量测试与覆盖率、SOPS 渲染与 0440 断言、gitleaks 全历史按指纹允许、Trivy 文件系统、单次构建的 OCI 镜像 + SLSA v1 来源证明 + 镜像扫描 + CycloneDX SBOM；Jenkins 改为文件凭证 + `render.sh`，不再落明文 `.env`） |
@@ -37,6 +37,7 @@
 （`chore: bump version to X.Y.Z` 提交之前、优先级最高的 feat/fix）。
 
 | 版本 | 日期 | 主线交付 |
+| `0.125.2` | 2026-12-12 | fix(release): repair the Jenkins hCaptcha pre-render check and the master AI-path denylist |
 | `0.125.1` | 2026-12-12 | fix(load): serialize the P5.2 cutover with the P5.1 nightly host lock |
 | `0.125.0` | 2026-12-11 | feat(load): add the P5.1 load harness and P5.2 cutover wrapper; feat(drills): add guarded fault drills; docs(ops): add the runbook and security policy |
 | `0.124.0` | 2026-12-09 | feat(ops): add zero-delta restore drills, key rotation overlap and Resend failure taxonomy |
