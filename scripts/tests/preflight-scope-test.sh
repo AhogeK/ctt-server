@@ -67,6 +67,17 @@ grep -qF "matches '^(\.github/workflows/collab-notify\.yml$|scripts/ci/notify-co
 grep -qF 'run "collaboration notification" ./scripts/tests/collab-notify-test.sh' scripts/preflight.sh ||
   fail 'the collaboration notifier test is not part of preflight'
 
+# --- the pull request contract gate ---------------------------------------
+
+grep -q '^contract_changed=0$' scripts/preflight.sh ||
+  fail 'the pull request contract flag is not initialised'
+grep -q '^  contract_changed=1$' scripts/preflight.sh ||
+  fail 'all-tree branch does not enable the pull request contract test'
+grep -qF "matches '^(\.github/workflows/pr-contract\.yml$|scripts/check-pr-contract\.sh$|scripts/tests/check-pr-contract-test\.sh$|\.github/pull_request_template\.md$|docs/ci\.md$)'" scripts/preflight.sh ||
+  fail 'the pull request contract classifier is missing or incomplete'
+grep -qF 'run "pull request contract" ./scripts/tests/check-pr-contract-test.sh' scripts/preflight.sh ||
+  fail 'the pull request contract test is not part of preflight'
+
 # --- the load/drill gates -------------------------------------------------
 
 grep -q '^gate_wiring_changed=0$' scripts/preflight.sh || fail 'gate-wiring flag is not initialised'
@@ -97,6 +108,7 @@ abort("changes.outputs.load_drills is not published") unless outputs.fetch("load
 abort("changes.outputs.code was removed") unless outputs.key?("code")
 abort("changes.outputs.migrations was removed") unless outputs.key?("migrations")
 abort("changes.outputs.collab_notify is not published") unless outputs.fetch("collab_notify", "").include?("steps.classify.outputs.collab_notify")
+abort("changes.outputs.pr_contract is not published") unless outputs.fetch("pr_contract", "").include?("steps.classify.outputs.pr_contract")
 
 classifier = changes.fetch("steps").find { |step| step["id"] == "classify" }
 abort("the classifier step is missing") unless classifier
@@ -112,6 +124,11 @@ abort("the classifier does not publish collab_notify") unless classifier_lines.i
 case_path = classifier_lines.index("scripts/tests/collab-notify-test.sh | docs/ci.md)")
 abort("the classifier does not end the collaboration case with the test and docs paths") unless case_path
 abort("the collaboration case does not assign collab_notify=true") unless classifier_lines[case_path + 1] == "collab_notify=true"
+abort("a push does not enable the pull request contract test") unless classifier_lines.include?('echo "pr_contract=true" >> "$GITHUB_OUTPUT"')
+abort("the classifier does not publish pr_contract") unless classifier_lines.include?('echo "pr_contract=$pr_contract" >> "$GITHUB_OUTPUT"')
+contract_path = classifier_lines.index(".github/pull_request_template.md | docs/ci.md)")
+abort("the classifier does not end the pull request contract case with the template and docs paths") unless contract_path
+abort("the pull request contract case does not assign pr_contract=true") unless classifier_lines[contract_path + 1] == "pr_contract=true"
 
 steps = jobs.fetch("quality").fetch("steps")
 {
@@ -131,9 +148,15 @@ abort("the collaboration notifier test is not a CI step") unless notifier_step
 notifier_guard = notifier_step["if"].to_s
 abort("the collaboration notifier test is not scoped by its classifier output") unless notifier_guard.include?("needs.changes.outputs.collab_notify == 'true'")
 abort("the collaboration notifier test is hidden behind the code gate") if notifier_guard.include?("needs.changes.outputs.code")
+contract_step = steps.find { |candidate| candidate["run"].to_s.strip == "./scripts/tests/check-pr-contract-test.sh" }
+abort("the pull request contract test is not a CI step") unless contract_step
+contract_guard = contract_step["if"].to_s
+abort("the pull request contract test is not scoped by its classifier output") unless contract_guard.include?("needs.changes.outputs.pr_contract == 'true'")
+abort("the pull request contract test is hidden behind the code gate") if contract_guard.include?("needs.changes.outputs.code")
 checkout = steps.find { |candidate| candidate["uses"].to_s.start_with?("actions/checkout@") }
 abort("the quality job has no checkout") unless checkout
 abort("the checkout does not run for a notifier-only change") unless checkout["if"].to_s.include?("needs.changes.outputs.collab_notify == 'true'")
+abort("the checkout does not run for a contract-only change") unless checkout["if"].to_s.include?("needs.changes.outputs.pr_contract == 'true'")
 RUBY
 }
 
@@ -183,6 +206,7 @@ probe_run() {
   stub "$repo/scripts/tests/preflight-scope-test.sh"
   stub "$repo/scripts/tests/staging-stack-test.sh"
   stub "$repo/scripts/tests/collab-notify-test.sh"
+  stub "$repo/scripts/tests/check-pr-contract-test.sh"
   stub "$repo/scripts/load/tests/load-harness-test.sh"
   stub "$repo/scripts/load/tests/release-under-load-test.sh"
   stub "$repo/scripts/drills/verify.sh"
@@ -275,6 +299,37 @@ expect_collab scripts/preflight.sh 'scripts/tests/collab-notify-test.sh' 'a noti
 expect_collab scripts/preflight.sh 'docs/ci.md' 'a notifier documentation change'
 expect_no_collab scripts/preflight.sh 'docs/probe.md' 'an unrelated documentation change'
 expect_no_collab scripts/preflight.sh 'scripts/ci-other/probe.sh' 'a path that only shares the prefix'
+
+# The pull request contract gate: each of its five files runs the checker test,
+# and unrelated paths do not.
+contract_ran() {
+  grep -qx 'check-pr-contract-test.sh' "$1"
+}
+
+expect_contract() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  contract_ran "$last_log" ||
+    fail "$3: the pull request contract test did not run"
+}
+
+expect_no_contract() {
+  probe_run "$1" "$2"
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight exited $last_status: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  if contract_ran "$last_log"; then
+    fail "$3: the pull request contract test ran"
+  fi
+}
+
+expect_contract scripts/preflight.sh '.github/workflows/pr-contract.yml' 'a contract workflow change'
+expect_contract scripts/preflight.sh 'scripts/check-pr-contract.sh' 'a contract checker change'
+expect_contract scripts/preflight.sh 'scripts/tests/check-pr-contract-test.sh' 'a contract test change'
+expect_contract scripts/preflight.sh '.github/pull_request_template.md' 'a template change'
+expect_contract scripts/preflight.sh 'docs/ci.md' 'a contract documentation change'
+expect_no_contract scripts/preflight.sh 'docs/probe.md' 'an unrelated documentation change'
+expect_no_contract scripts/preflight.sh 'scripts/check-pr-contract-other.sh' 'a path that only shares the prefix'
 
 # The master denylist: the AI workspace, its generated indexes and lock file
 # are develop-only. Each entry blocks a master range on its own and ordinary
@@ -372,6 +427,16 @@ sed 's#run "collaboration notification" ./scripts/tests/collab-notify-test.sh#: 
 chmod +x "$mutated_collab_gate"
 expect_no_collab "$mutated_collab_gate" 'scripts/tests/collab-notify-test.sh' 'a deleted notifier gate'
 
+mutated_contract_trigger="$fixture/preflight-no-contract-trigger.sh"
+sed 's/contract_changed=1/contract_changed=0/' scripts/preflight.sh >"$mutated_contract_trigger"
+chmod +x "$mutated_contract_trigger"
+expect_no_contract "$mutated_contract_trigger" 'scripts/check-pr-contract.sh' 'a deleted contract trigger'
+
+mutated_contract_gate="$fixture/preflight-no-contract-gate.sh"
+sed 's#run "pull request contract" ./scripts/tests/check-pr-contract-test.sh#: #' scripts/preflight.sh >"$mutated_contract_gate"
+chmod +x "$mutated_contract_gate"
+expect_no_contract "$mutated_contract_gate" 'scripts/check-pr-contract.sh' 'a deleted contract gate'
+
 # The positive cases above are what turns red when a trigger or a gate is
 # removed. This run records that the mutation really disables the gate, so the
 # case cannot pass because the probe itself stopped matching.
@@ -452,6 +517,30 @@ mutated_collab_docs="$fixture/ci-no-collab-docs.yml"
 sed 's#scripts/tests/collab-notify-test.sh | docs/ci.md)#scripts/tests/collab-notify-test.sh)#' .github/workflows/ci.yml >"$mutated_collab_docs"
 if check_ci "$mutated_collab_docs" 2>/dev/null; then
   fail 'a deleted docs/ci.md case path still passed the wiring check'
+fi
+
+mutated_contract_output="$fixture/ci-no-contract-output.yml"
+grep -vF 'pr_contract: ${{ steps.classify.outputs.pr_contract }}' .github/workflows/ci.yml >"$mutated_contract_output"
+if check_ci "$mutated_contract_output" 2>/dev/null; then
+  fail 'a deleted pull request contract output still passed the wiring check'
+fi
+
+mutated_contract_step="$fixture/ci-no-contract-step.yml"
+grep -vF 'run: ./scripts/tests/check-pr-contract-test.sh' .github/workflows/ci.yml >"$mutated_contract_step"
+if check_ci "$mutated_contract_step" 2>/dev/null; then
+  fail 'a deleted pull request contract step still passed the wiring check'
+fi
+
+mutated_contract_push="$fixture/ci-no-contract-push.yml"
+grep -vF 'echo "pr_contract=true" >> "$GITHUB_OUTPUT"' .github/workflows/ci.yml >"$mutated_contract_push"
+if check_ci "$mutated_contract_push" 2>/dev/null; then
+  fail 'a deleted pull request contract push enablement still passed the wiring check'
+fi
+
+mutated_contract_assignment="$fixture/ci-no-contract-assignment.yml"
+sed '/^[[:space:]]*pr_contract=true$/d' .github/workflows/ci.yml >"$mutated_contract_assignment"
+if check_ci "$mutated_contract_assignment" 2>/dev/null; then
+  fail 'a deleted pull request contract case assignment still passed the wiring check'
 fi
 
 # A git hook exports its repository's environment for the checkout it judges.

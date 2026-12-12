@@ -124,6 +124,7 @@ migrations_changed=0
 backup_changed=0
 staging_contract_changed=0
 collab_notify_changed=0
+contract_changed=0
 gate_wiring_changed=0
 load_drills_changed=0
 if [ "$all_tree" -eq 1 ]; then
@@ -134,6 +135,7 @@ if [ "$all_tree" -eq 1 ]; then
   backup_changed=1
   staging_contract_changed=1
   collab_notify_changed=1
+  contract_changed=1
   gate_wiring_changed=1
   load_drills_changed=1
 else
@@ -172,6 +174,11 @@ else
   # runs the offline test that pins it.
   matches '^(\.github/workflows/collab-notify\.yml$|scripts/ci/notify-collaboration\.sh$|scripts/tests/collab-notify-test\.sh$|docs/ci\.md$)' &&
     collab_notify_changed=1
+  # The pull request contract reads only event data, but its workflow, checker,
+  # test, template and documentation are one contract; editing any of them runs
+  # the offline cases that pin it.
+  matches '^(\.github/workflows/pr-contract\.yml$|scripts/check-pr-contract\.sh$|scripts/tests/check-pr-contract-test\.sh$|\.github/pull_request_template\.md$|docs/ci\.md$)' &&
+    contract_changed=1
   # The scope test is the gate that checks the gates: it reads this script and
   # the workflow, so editing either — or the test itself — has to run it.
   matches '^(scripts/preflight\.sh$|scripts/tests/preflight-scope-test\.sh$|\.github/workflows/ci\.yml$)' &&
@@ -249,6 +256,12 @@ if [ "$collab_notify_changed" -eq 1 ]; then
 else
   echo ""
   echo "== collaboration notification: skipped, the range touches no notifier file"
+fi
+if [ "$contract_changed" -eq 1 ]; then
+  run "pull request contract" ./scripts/tests/check-pr-contract-test.sh
+else
+  echo ""
+  echo "== pull request contract: skipped, the range touches no contract file"
 fi
 if [ "$boundary_changed" -eq 1 ]; then
   run "ci boundary" ./scripts/tests/ci-workflow-boundary-test.sh

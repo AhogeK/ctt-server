@@ -329,8 +329,9 @@ the HSTS header.
 **OAuth state and token placement.** The authorize endpoint sets an HttpOnly, SameSite=Lax state
 cookie, with Secure when the request is directly TLS or arrives through a configured trusted proxy
 that sets `X-Forwarded-Proto: https`; the callback rejects a state that does not match it. Successful
-login puts access/refresh tokens in the URL fragment, never in the query string, so they do not
-enter proxy or access logs.
+login puts the access token and terms flag in the URL fragment, never in the query string, so they
+do not enter proxy or access logs. The refresh token is never placed in the URL; it is delivered
+only in an HttpOnly, SameSite=Strict cookie scoped to the refresh endpoint.
 
 **Management surface.** Actuator exposes only `health`, `info` and `prometheus`, and it does so on a
 dedicated management server bound to `127.0.0.1` (`management.server.port`, default `8081`). The
@@ -505,9 +506,9 @@ All responses include the following security headers, configured in `SecurityCon
 
 **HSTS at the edge.** The application emits `Strict-Transport-Security` on its own responses. The
 access-host vhost also states the same policy on responses nginx generates itself — the 80→443
-redirect, the `/ctt-server` context-root redirect, the reserved root 404, the maintenance 503, and
-the 413/429 from its body and rate limits — and passes an upstream 503 through with the header its
-hop already states. It deliberately does not add the header to other proxied `/ctt-server/`
+redirect, the `/ctt-server` context-root redirect, the frontend's static responses and 404s, the
+maintenance 503, and the 413/429 from its body and rate limits — and passes an upstream 503 through
+with the header its hop already states. It deliberately does not add the header to other proxied `/ctt-server/`
 responses, where the application's header is already present. Exactly one header reaches the
 browser per response.
 
@@ -901,7 +902,8 @@ GitHub redirects to /auth/oauth/github/callback?code=xxx&state=xxx
 Server validates state → exchanges code → gets user info
          │
          ▼
-Server 302 redirects to {frontendUrl}/oauth/callback#accessToken=...&refreshToken=...
+Server 302 redirects to {frontendUrl}/oauth/callback#accessToken=...&termsExpired=...
+Refresh token: HttpOnly, SameSite=Strict cookie only (never in the URL)
 ```
 
 #### OAuth Actions

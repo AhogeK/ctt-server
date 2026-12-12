@@ -12,6 +12,7 @@ import com.ahogek.cttserver.auth.oauth.model.GitHubUserInfo;
 import com.ahogek.cttserver.auth.oauth.model.OAuthStatePayload;
 import com.ahogek.cttserver.auth.oauth.service.OAuthLoginOrRegisterService;
 import com.ahogek.cttserver.auth.oauth.service.OAuthStateService;
+import com.ahogek.cttserver.auth.util.CookieHelper;
 import com.ahogek.cttserver.common.BaseControllerSliceTest;
 import com.ahogek.cttserver.common.config.properties.SecurityProperties;
 import com.ahogek.cttserver.common.config.properties.SecurityProperties.OAuthProperties;
@@ -301,22 +302,39 @@ class OAuthCallbackControllerMockMvcTest {
         }
 
         @Test
-        @DisplayName("Should redirect to frontend with tokens on successful LOGIN callback")
+        @DisplayName(
+                "Should redirect with only accessToken and termsExpired in the fragment on"
+                        + " successful LOGIN callback")
         void shouldRedirectWithTokens_whenCallbackIsValid() {
             stubSuccessfulCallbackChain();
 
-            assertThat(
-                            mvc.get()
-                                    .uri(
-                                            "/api/v1/auth/oauth/github/callback?code=%s&state=%s"
-                                                    .formatted(CODE, STATE))
-                                    .cookie(new Cookie("ctt_oauth_state", STATE)))
-                    .hasStatus(302)
-                    .redirectedUrl()
-                    .contains(FRONTEND_URL + "/oauth/callback")
-                    .contains("#accessToken=" + ACCESS_TOKEN)
-                    .contains("&refreshToken=" + REFRESH_TOKEN)
-                    .contains("&termsExpired=false");
+            var result =
+                    mvc.get()
+                            .uri(
+                                    "/api/v1/auth/oauth/github/callback?code=%s&state=%s"
+                                            .formatted(CODE, STATE))
+                            .cookie(new Cookie("ctt_oauth_state", STATE))
+                            .exchange();
+
+            assertThat(result).hasStatus(302);
+            String redirectUrl = result.getResponse().getRedirectedUrl();
+            assertThat(redirectUrl)
+                    .startsWith(FRONTEND_URL + "/oauth/callback#")
+                    .doesNotContain("refreshToken");
+
+            String fragment = redirectUrl.substring(redirectUrl.indexOf('#') + 1);
+            assertThat(fragment.split("&"))
+                    .containsExactlyInAnyOrder("accessToken=" + ACCESS_TOKEN, "termsExpired=false");
+
+            Cookie refreshCookie =
+                    result.getResponse().getCookie(CookieHelper.REFRESH_TOKEN_COOKIE);
+            assertThat(refreshCookie)
+                    .as("successful OAuth login must keep the refresh token in the cookie")
+                    .isNotNull();
+            assertThat(refreshCookie.getValue()).isEqualTo(REFRESH_TOKEN);
+            assertThat(refreshCookie.isHttpOnly()).isTrue();
+            assertThat(refreshCookie.getSecure()).isTrue();
+            assertThat(refreshCookie.getAttribute("SameSite")).isEqualTo("Strict");
         }
 
         @Test
@@ -339,12 +357,17 @@ class OAuthCallbackControllerMockMvcTest {
                             .exchange();
 
             assertThat(result).hasStatus(302);
-            assertThat(result.getResponse().getRedirectedUrl())
-                    .contains("twoFactorRequired=true")
-                    .contains("#challengeToken=challenge-token")
-                    .contains("&passkeyCount=2")
+            String redirectUrl = result.getResponse().getRedirectedUrl();
+            assertThat(redirectUrl)
+                    .startsWith(FRONTEND_URL + "/oauth/callback?twoFactorRequired=true#")
                     .doesNotContain("accessToken=")
                     .doesNotContain("refreshToken=");
+
+            String fragment = redirectUrl.substring(redirectUrl.indexOf('#') + 1);
+            assertThat(fragment.split("&"))
+                    .containsExactlyInAnyOrder(
+                            "challengeToken=challenge-token", "expiresIn=300", "passkeyCount=2");
+
             assertThat(result.getResponse().getHeaders("Set-Cookie"))
                     .noneMatch(
                             header ->

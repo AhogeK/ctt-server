@@ -1,0 +1,42 @@
+# Judges the pull request itself: a descriptive title, the template's headings
+# and a checklist with nothing left unchecked.
+#
+# `pull_request_target`, not `pull_request`: the workflow definition and the
+# checker come from the base branch, so a pull request cannot edit the gate that
+# judges it. Nothing from the head is checked out or run; the event payload is
+# data. The token is read-only and there are no secrets.
+#
+# Renovate and Dependabot are skipped explicitly by the checker: those App
+# accounts write their own title and body and cannot fill the human template.
+# Every other author, including another bot, is judged against it.
+name: Pull request contract
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+# A title typed in three edits produces three runs; the newest event wins.
+concurrency:
+  group: pr-contract-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Title and checklist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Base-branch code only. The head commit must never appear here: this
+      # workflow runs with the base repository's token, and checking out the
+      # pull request would execute its author's code.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Check the pull request contract
+        run: ./scripts/check-pr-contract.sh --event "$GITHUB_EVENT_PATH"
