@@ -15,9 +15,10 @@ there as well would tie merge latency to a machine that also runs production.
 
 `master` is protected by a repository ruleset: it cannot be deleted, force-pushed,
 or written to directly — everything arrives through a pull request, and no one,
-administrators included, is on a bypass list. `develop` is unprotected and has
-neither push CI nor pull-request CI; the gate runs on the later `master` sync
-pull request.
+administrators included, is on a bypass list. `develop` is unprotected and runs
+no suite CI; the only check on a pull request into it is the pull request
+contract, which reads event data and finishes in seconds. The gate runs on the
+later `master` sync pull request.
 
 The gate job names in this workflow are the checks the ruleset requires before a
 merge; deleting or renaming one leaves a pending check that blocks every merge.
@@ -30,6 +31,66 @@ Branch naming, where each branch is cut from, and the tag rules live in one
 place — [the branch model in `AGENTS.md`](../AGENTS.md) — so they cannot drift
 between the two documents.
 
+## The pull request contract
+
+The suite answers whether the tree may merge; the contract answers whether the
+pull request itself is reviewable. `.github/workflows/pr-contract.yml` runs on
+`opened`, `edited`, `reopened` and `synchronize` for every pull request, whatever
+its base branch, and checks that the request follows the template:
+
+- the title is a descriptive sentence: capitalized, more than one word, and
+  without a Conventional `type(scope):` prefix. `release:` and `hotfix:` are
+  accepted only from a `release/*` or `hotfix/*` branch **in this repository**;
+  a fork branch with that name is not a release;
+- the body has `## Summary`, `## Verification`, `## Residual risk` and
+  `## Checklist`;
+- no `- [ ]` remains, the checklist has at least one checked item, and a checked
+  item that says `N/A` carries a reason (`N/A — …`, `N/A - …`, `N/A: …` or
+  `N/A (…)`).
+
+The routine `sync/*` master sync is not a release branch; it uses a descriptive
+title instead of `release:`.
+
+The check runs from the base branch under `pull_request_target`, with
+`permissions: contents: read`, no secrets, and an explicit checkout of
+`github.event.pull_request.base.sha`. The head commit is never checked out and
+the script never invokes it: the title, body and branch names are read from the
+event payload as data. A pull request therefore cannot edit the gate that judges
+it, which is what a plain `pull_request` trigger would allow.
+
+The GitHub App authors `renovate[bot]` and `dependabot[bot]` are skipped
+explicitly and the skip is printed in the job log: they write their own title
+and body and cannot fill the human template. Every other author is judged
+against the human contract, including a bot login outside that list and every
+user account. The exemption is a short allowlist rather than the reserved
+`[bot]` suffix, because another App's body could use the template and should be
+held to it; add a login only after confirming it cannot.
+
+Like every GitHub workflow, it starts judging only once this file exists on the
+base branch. The pull request that adds it is covered by the local test and the
+`quality` step instead.
+
+The checker is also a shell test: `scripts/tests/check-pr-contract-test.sh`
+proves the pass and fail cases offline, and the `quality` job runs it when the
+checker, the workflow, the template or this document changes. Its positive cases
+fail when a trigger or a rule is deleted.
+
+Reproduce it locally without GitHub:
+
+```bash
+./scripts/tests/check-pr-contract-test.sh
+
+./scripts/check-pr-contract.sh \
+  --title "Add a machine-checked pull request contract" \
+  --body-file /tmp/pr-body.md \
+  --head-ref feature/pr-contract-gates
+```
+
+The `Title and checklist` check is not in the `master` ruleset yet. Add it there
+only after it has completed once on a pull request; GitHub does not accept a
+required check that has never reported. Until then it reports without blocking,
+the same way `Migration compatibility` did before it joined the ruleset.
+
 ## Dependency updates
 
 The Renovate App is installed on `AhogeK/ctt-server` only, with access scoped to
@@ -39,12 +100,15 @@ that repository. It reads `.github/renovate.json` from the default branch
 `config:recommended`, so Renovate no longer maintains a dependency dashboard
 issue.
 
-Pull requests into `develop` intentionally have no CI: `ci.yml` triggers on
-pull requests targeting `master` and on pushes to `master`. CI evidence for a
-Renovate update is therefore a manual `workflow_dispatch` on that pull request's
-head SHA, or the `CI` run on the later `master` sync pull request. The gitleaks
-and trivy pins in `ci.yml` are outside Renovate's current `packageRules` and
-still move by hand.
+Pull requests into `develop` intentionally run no suite CI: `ci.yml` triggers on
+pull requests targeting `master` and on pushes to `master`. The pull request
+contract still runs there, because it judges the request rather than the tree.
+CI evidence for a Renovate update is therefore a manual `workflow_dispatch` on
+that pull request's head SHA, or the `CI` run on the later `master` sync pull
+request. Renovate's titles are Conventional (`chore(deps): …`) and its body is
+generated, so the contract skips `renovate[bot]` explicitly; a human-authored
+pull request is never exempt. The gitleaks and trivy pins in `ci.yml` are
+outside Renovate's current `packageRules` and still move by hand.
 
 ## What runs
 
@@ -54,6 +118,7 @@ still move by hand.
 | `quality` | `./gradlew build jacocoTestReport jacocoTestCoverageVerification` | any test fails, or coverage drops below the thresholds in `build.gradle.kts` |
 | `quality` | `./scripts/tests/pgbackrest-test.sh` | an archive wrapper, restore guard, metrics failure path or installed script layout no longer behaves as documented |
 | `quality` | `./scripts/tests/preflight-scope-test.sh` | the local classifier, this workflow, or a load/drill gate loses a trigger the other side relies on |
+| `quality` | `./scripts/tests/check-pr-contract-test.sh` (when the checker, the contract workflow, the template or this document changes) | the checker, its workflow or the template drifts from the contract documented here |
 | `quality` | `./scripts/load/tests/load-harness-test.sh` (when the classifier flags either harness tree) | the load runner's thresholds, configuration validation, exit codes or output contract no longer behave as documented |
 | `quality` | `./scripts/load/tests/release-under-load-test.sh` (when the classifier flags either load tree) | the cutover wrapper's ordering, p95 units, window coverage, URL path, duration arithmetic, pinned commands, cleanup or refusal behaviour no longer matches its contract |
 | `quality` | `./scripts/drills/verify.sh` (when the classifier flags either harness tree) | a drill stops parsing, a guard runs after an external command, or a dry run invokes a host command |
@@ -145,6 +210,10 @@ Two details keep this from becoming a way to merge without being tested:
 - **The `secrets` job is not gated.** It renders the payloads and checks that
   the output is git-ignored, which costs a few seconds and would catch a
   documentation pull request that also committed a rendered secret.
+
+The pull request contract test has its own classifier output, separate from
+`code`, so a pull request that touches only the template or this document still
+runs it. It is a shell test, not the suite: it finishes in about a second.
 
 Pushes to `master` never take the short path: the classifier answers
 `code=true` for every event that is not a pull request.
@@ -442,6 +511,9 @@ ones you test against:
 ```bash
 mkdir -p build
 
+# the pull request contract cases, offline
+./scripts/tests/check-pr-contract-test.sh
+
 # formatting and the full suite with coverage
 ./gradlew spotlessCheck build jacocoTestReport jacocoTestCoverageVerification
 
@@ -519,6 +591,7 @@ PostgreSQL and Redis containers, and parallel forks would multiply them.
 | provenance | the build ran without `--provenance=mode=max`, or the attestation names a digest missing from the layout |
 | image scan | `build/trivy-image.json` names the package and the fixed version. For an OS package shipped by the base image, refresh the installed runtime packages in the Dockerfile instead of suppressing the finding; for an application dependency, bump that dependency |
 | preflight scope | the test names the missing trigger; the local classifier and the workflow scope have to change together |
+| pull request contract | the check names the problem: rewrite the title, restore the heading, check the box, or add the `N/A — reason` |
 | load harness / fault drills | the self-test names the failing case; both are deterministic and need no stack, so rerun them directly |
 
 `apt-get update` only refreshes package metadata, so it cannot clear a
