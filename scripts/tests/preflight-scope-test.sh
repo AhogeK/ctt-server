@@ -36,6 +36,15 @@ if grep -q 'prom/prometheus:latest' scripts/preflight.sh; then
   fail 'promtool gate uses an unpinned image'
 fi
 
+# The master denylist is the release boundary for the AI workspace: its
+# skills, the generated skill graph and the lock file stay on develop.
+grep -qF '\.claude/' scripts/preflight.sh ||
+  fail 'the master denylist dropped .claude/'
+grep -qF 'SKILL_GRAPH\.md$' scripts/preflight.sh ||
+  fail 'the master denylist dropped SKILL_GRAPH.md'
+grep -qF 'skills-lock\.json$' scripts/preflight.sh ||
+  fail 'the master denylist dropped skills-lock.json'
+
 # --- the staging stack contract gate --------------------------------------
 
 grep -q '^staging_contract_changed=0$' scripts/preflight.sh ||
@@ -150,7 +159,9 @@ STUB
 # the given preflight against it. Every gate it may call is a stub, so the log
 # is the complete set of steps that ran.
 probe_run() {
-  local source=$1 probe=$2 repo log out
+  local source=$1 probe=$2
+  shift 2
+  local repo log out
   sanitize_git_env
   case_no=$((case_no + 1))
   repo="$fixture/repo-$case_no"
@@ -193,7 +204,7 @@ probe_run() {
     : >"$repo/$probe"
   fi
   last_status=0
-  GATE_LOG="$log" "$repo/scripts/preflight.sh" --base HEAD >"$out" 2>&1 || last_status=$?
+  GATE_LOG="$log" "$repo/scripts/preflight.sh" --base HEAD "$@" >"$out" 2>&1 || last_status=$?
   last_log=$log
   last_out=$out
 }
@@ -264,6 +275,52 @@ expect_collab scripts/preflight.sh 'scripts/tests/collab-notify-test.sh' 'a noti
 expect_collab scripts/preflight.sh 'docs/ci.md' 'a notifier documentation change'
 expect_no_collab scripts/preflight.sh 'docs/probe.md' 'an unrelated documentation change'
 expect_no_collab scripts/preflight.sh 'scripts/ci-other/probe.sh' 'a path that only shares the prefix'
+
+# The master denylist: the AI workspace, its generated indexes and lock file
+# are develop-only. Each entry blocks a master range on its own and ordinary
+# documentation still passes; the mutations below prove the block comes from
+# the regex, so a removed entry leaves the positive cases red.
+master_blocked() {
+  probe_run "$1" "$2" --master
+  [ "$last_status" -ne 0 ] ||
+    fail "$3: preflight accepted the path on a master range"
+  grep -Fq 'AI-only paths must not reach master' "$last_out" ||
+    fail "$3: preflight failed without naming the master denylist"
+  grep -Fqx -- "$2" "$last_out" ||
+    fail "$3: the blocked path is not printed"
+  [ ! -s "$last_log" ] ||
+    fail "$3: a gate ran before the master range was rejected"
+}
+
+master_allowed() {
+  probe_run "$1" "$2" --master
+  [ "$last_status" -eq 0 ] ||
+    fail "$3: preflight rejected a permitted master change: $(tail -n 3 "$last_out" | tr '\n' ' ')"
+  grep -qx 'check-deployment-facts.sh' "$last_log" ||
+    fail "$3: the permitted range did not reach the gates"
+}
+
+master_blocked scripts/preflight.sh '.claude/skills/probe.md' 'an AI workspace file'
+master_blocked scripts/preflight.sh 'SKILL_GRAPH.md' 'the skill graph index'
+master_blocked scripts/preflight.sh 'skills-lock.json' 'the skills lock file'
+master_allowed scripts/preflight.sh 'docs/probe.md' 'a user-facing documentation change'
+
+# A regressed entry must stop blocking, which is what turns the cases above
+# into a regression test instead of a tautology.
+mutated_claude="$fixture/preflight-no-claude-denylist.sh"
+sed 's#|\\\.claude/##' scripts/preflight.sh >"$mutated_claude"
+chmod +x "$mutated_claude"
+master_allowed "$mutated_claude" '.claude/skills/probe.md' 'a deleted .claude/ denylist entry'
+
+mutated_skill_graph="$fixture/preflight-no-skill-graph-denylist.sh"
+sed 's#|SKILL_GRAPH\\\.md\$##' scripts/preflight.sh >"$mutated_skill_graph"
+chmod +x "$mutated_skill_graph"
+master_allowed "$mutated_skill_graph" 'SKILL_GRAPH.md' 'a deleted SKILL_GRAPH.md denylist entry'
+
+mutated_skills_lock="$fixture/preflight-no-skills-lock-denylist.sh"
+sed 's#|skills-lock\\\.json\$##' scripts/preflight.sh >"$mutated_skills_lock"
+chmod +x "$mutated_skills_lock"
+master_allowed "$mutated_skills_lock" 'skills-lock.json' 'a deleted skills-lock.json denylist entry'
 
 # The staging contract gate: the trigger and the gate are wired for every path
 # the stack contract covers, and silent for the paths it does not.

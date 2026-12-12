@@ -221,9 +221,10 @@ wait_parallel() {
 }
 
 # A branch bound for master may carry code and user-facing documentation, and
-# nothing else: the AI workspace and the develop-only plans must not ship.
+# nothing else: the AI workspace, its generated indexes and the develop-only
+# plans must not ship.
 if [ "$master" -eq 1 ]; then
-  blocked=$(printf '%s\n' "$changed" | grep -E '^(memory-bank/|\.plans/|\.agents/|dev-docs/|docs/plans/|AGENTS\.md$)' || true)
+  blocked=$(printf '%s\n' "$changed" | grep -E '^(memory-bank/|\.plans/|\.agents/|\.claude/|dev-docs/|docs/plans/|AGENTS\.md$|SKILL_GRAPH\.md$|skills-lock\.json$)' || true)
   if [ -n "$blocked" ]; then
     echo "AI-only paths must not reach master:" >&2
     printf '%s\n' "$blocked" >&2
