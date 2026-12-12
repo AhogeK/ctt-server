@@ -16,9 +16,10 @@ there as well would tie merge latency to a machine that also runs production.
 `master` is protected by a repository ruleset: it cannot be deleted, force-pushed,
 or written to directly — everything arrives through a pull request, and no one,
 administrators included, is on a bypass list. `develop` is unprotected and runs
-no suite CI; the only check on a pull request into it is the pull request
-contract, which reads event data and finishes in seconds. The gate runs on the
-later `master` sync pull request.
+no suite CI; once the contract workflow exists on the base branch, the only
+check on a pull request into it is the pull request contract, which reads event
+data and finishes in seconds. The gate runs on the later `master` sync pull
+request.
 
 The gate job names in this workflow are the checks the ruleset requires before a
 merge; deleting or renaming one leaves a pending check that blocks every merge.
@@ -44,9 +45,14 @@ its base branch, and checks that the request follows the template:
   a fork branch with that name is not a release;
 - the body has `## Summary`, `## Verification`, `## Residual risk` and
   `## Checklist`;
-- no `- [ ]` remains, the checklist has at least one checked item, and a checked
-  item that says `N/A` carries a reason (`N/A — …`, `N/A - …`, `N/A: …` or
-  `N/A (…)`).
+- no unchecked task-list item remains, the checklist has at least one checked
+  item, and a checked item that says `N/A` carries a reason (`N/A — …`,
+  `N/A - …`, `N/A: …` or `N/A (…)`). The list markers `-`, `*`, `+`, `1.` and
+  `1)` are all accepted.
+
+Fenced code blocks and HTML comments are ignored, so a body may quote the
+template without the quote counting as a heading or a checklist item. A fence
+closes only with the same character and at least its opening run length.
 
 The routine `sync/*` master sync is not a release branch; it uses a descriptive
 title instead of `release:`.
@@ -67,8 +73,10 @@ user account. The exemption is a short allowlist rather than the reserved
 held to it; add a login only after confirming it cannot.
 
 Like every GitHub workflow, it starts judging only once this file exists on the
-base branch. The pull request that adds it is covered by the local test and the
-`quality` step instead.
+base branch. A pull request targeting `master` that adds or changes it is
+covered by the `quality` step in `ci.yml`; a pull request targeting `develop`
+gets no `ci.yml` run at all, so the local checker test is the evidence until the
+workflow is merged.
 
 The checker is also a shell test: `scripts/tests/check-pr-contract-test.sh`
 proves the pass and fail cases offline, and the `quality` job runs it when the

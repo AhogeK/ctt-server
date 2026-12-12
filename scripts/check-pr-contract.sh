@@ -199,14 +199,70 @@ else
   fi
 fi
 
-# Normalise CRLF so headings written on Windows match the template, and drop
-# fenced code: a body may quote the template or a command without its quoted
-# text counting as a heading or a checklist item.
+# Normalise CRLF so headings written on Windows match the template, then drop
+# fenced code and HTML comments: a body may quote the template or a command
+# without its quoted text counting as a heading or a checklist item. A fence
+# closes only with the same character and at least the opening run length, so a
+# shorter run (or the other fence character) inside it is content, not a close.
 body=${body//$'\r'/}
 body_normalised=$(printf '%s\n' "$body" | sed 's/[[:space:]]*$//')
 body_contract=$(printf '%s\n' "$body_normalised" | awk '
-  /^[[:space:]]*```/ || /^[[:space:]]*~~~/ { fence = !fence; next }
-  !fence { print }
+  function opening_fence(s,   indent, rest) {
+    indent = match(s, /^[ ]*/) ? RLENGTH : 0
+    if (indent > 3) return ""
+    rest = substr(s, indent + 1)
+    if (match(rest, /^(```+|~~~+)/)) return substr(rest, RSTART, RLENGTH)
+    return ""
+  }
+  function closing_fence(s,   indent, rest, run) {
+    indent = match(s, /^[ ]*/) ? RLENGTH : 0
+    if (indent > 3) return ""
+    rest = substr(s, indent + 1)
+    if (match(rest, /^(```+|~~~+)[[:space:]]*$/)) {
+      run = substr(rest, RSTART, RLENGTH)
+      sub(/[[:space:]]+$/, "", run)
+      return run
+    }
+    return ""
+  }
+  function strip_comments(line,   out, start, rest, end) {
+    out = ""
+    while (1) {
+      start = index(line, "<!--")
+      if (start == 0) { out = out line; break }
+      out = out substr(line, 1, start - 1)
+      rest = substr(line, start + 4)
+      end = index(rest, "-->")
+      if (end == 0) { in_comment = 1; break }
+      line = substr(rest, end + 3)
+    }
+    return out
+  }
+  {
+    if (fence_char != "") {
+      run = closing_fence($0)
+      if (run != "" && substr(run, 1, 1) == fence_char && length(run) >= fence_len) {
+        fence_char = ""; fence_len = 0
+      }
+      next
+    }
+    line = $0
+    if (in_comment) {
+      pos = index(line, "-->")
+      if (pos == 0) next
+      line = substr(line, pos + 3)
+      in_comment = 0
+    }
+    out = strip_comments(line)
+    sub(/[[:space:]]+$/, "", out)
+    run = opening_fence(out)
+    if (run != "") {
+      fence_char = substr(run, 1, 1)
+      fence_len = length(run)
+      next
+    }
+    print out
+  }
 ')
 
 for heading in 'Summary' 'Verification' 'Residual risk' 'Checklist'; do
@@ -215,12 +271,14 @@ for heading in 'Summary' 'Verification' 'Residual risk' 'Checklist'; do
   fi
 done
 
-unchecked_re='^[ ]{0,3}[-*][[:space:]]+\[[[:space:]]*\]([[:space:]]|$)'
+# GitHub task lists use `-`, `*` or `+`, and an ordered `1.` or `1)` marker.
+task_item='^[ ]{0,3}([-*+]|[0-9]+[.)])[[:space:]]+'
+unchecked_re="${task_item}\[[[:space:]]*\]([[:space:]]|$)"
 while IFS= read -r entry; do
   fail "unchecked checklist item: $entry"
 done < <(printf '%s\n' "$body_contract" | grep -E -- "$unchecked_re" || true)
 
-checked_re='^[ ]{0,3}[-*][[:space:]]+\[[xX]\]'
+checked_re="${task_item}\[[xX]\]"
 checked_count=$(printf '%s\n' "$body_contract" | grep -cE -- "$checked_re" || true)
 if [ "$checked_count" -eq 0 ]; then
   fail 'the checklist has no checked items'
