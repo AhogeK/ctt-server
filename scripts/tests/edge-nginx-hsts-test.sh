@@ -176,7 +176,8 @@ asset_type=$(curl -skI --max-time 10 "$base_https/assets/app-abc123.js" | tr -d 
     grep -i '^Content-Type:' | head -1 | cut -d' ' -f2)
 [ "$asset_type" = 'application/javascript' ] ||
     fail "hashed asset was served as '$asset_type', expected 'application/javascript'"
-assert_status_and_hsts "$base_https/assets/missing-abc123.js" 404
+assert_status_hsts_and_cache "$base_https/assets/missing-abc123.js" 404 no-store
+assert_body_contains 'missing asset' 'asset not found' "$base_https/assets/missing-abc123.js"
 assert_status_hsts_and_cache "$base_https/no/such/route" 200 no-cache
 assert_body_contains 'SPA fallback' 'spa-fixture' "$base_https/no/such/route"
 mv "$work/www/index.html" "$work/www/index.html.off"
@@ -188,7 +189,8 @@ for _ in $(seq 1 30); do
 done
 docker exec "$nginx_container" test ! -e /srv/www/index.html ||
     fail 'fixture index.html did not disappear from the container'
-assert_status_and_hsts "$base_https/no/such/route" 404
+assert_status_hsts_and_cache "$base_https/" 404 no-cache
+assert_status_hsts_and_cache "$base_https/no/such/route" 404 no-cache
 mv "$work/www/index.html.off" "$work/www/index.html"
 
 dd if=/dev/zero of="$work/large.bin" bs=1048576 count=5 2>/dev/null
