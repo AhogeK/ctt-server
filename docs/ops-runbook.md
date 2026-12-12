@@ -485,6 +485,19 @@ than forward:
 ./deploy/prod/release.sh --rollback
 ```
 
+To move forward again, switch to the colour that was serving before the
+rollback. It still runs the image the deploy job verified, so the switch is the
+whole step; `./deploy/prod/release.sh <colour>` without `--image` would build
+the local checkout and replace the running container, bypassing the digest
+assertion:
+
+```bash
+./deploy/prod/switch-colour.sh <colour>
+```
+
+Only a newly published digest is a release, and it takes
+`./deploy/prod/release.sh --next --image "$IMAGE"`.
+
 A previous colour exists only after two colours have run. On a host that has
 completed just one release, `--rollback` waits up to 120 seconds for the idle
 colour's rate series, then exits with `<colour> has no rateable metrics in
