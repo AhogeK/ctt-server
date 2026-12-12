@@ -1,5 +1,7 @@
 # Active Context
 
+- [2026-12-13] - 前后端归属纠正（用户）：后端 0.125.4 已在生产 blue 服务，但 ctt-web 的发布与 OAuth/hCaptcha/Passkey 浏览器验收由前端 agent 负责；本次我误发布了 SPA，已停止继续操作并关闭登录 tab，交接当前 vhost/静态文件与备份。AGENTS §7 已加边界；后端侧除前端验收外已完成。
+
 - [2026-12-13] - 0.125.4 生产发布：v0.125.4 tag 的 Publish run 成功，digest `sha256:ab4200ea…` 验签与 SLSA 证明通过；Jenkins build #11 SUCCESS，blue 以该 digest 服务、green 保留 0.125.2 `e005bf…`；edge→blue，readiness 200，`probe_success=1`、5xx=0、p95≈6.9 ms。OAuth fragment 修复已到生产；P7.2 仍需真实 GitHub 登录，P7.4/P7.5 仍需 hCaptcha/Passkey 浏览器验收。
 
 - [2026-12-13] - SPA 已发布到 ctt.ahogek.com：备份并渲染 #138 vhost，`/var/www/ctt.ahogek.com` root:root 0755，rsync 47 个文件并 nginx reload；`/` 与 `/oauth/callback` 200 no-cache，hash asset immutable，missing asset 404 no-store，API 路径 cookie Secure/SameSite=Strict 且 HSTS 恰好一次。先前“SSH 阻塞”是把接入机误写成 `remote-home-ubuntu`；正确别名是 `dogyun-hk`，可从本机直连。生产仍为 0.125.2；P7.2 OAuth 需先把 0.125.4 同步到 master 并发布，P7.4/P7.5 浏览器验收未做。

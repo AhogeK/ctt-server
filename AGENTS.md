@@ -109,6 +109,8 @@
 
 ## 7. Agent 边界与资源清理（R19/R20/R21/R24/R31）
 
+- **前后端归属边界**：`ctt-server` agent 只负责后端 API、边缘 `/ctt-server/` 路由与共享 origin 的 SPA vhost 配置；`ctt-web` 的构建、静态发布、OAuth/hCaptcha/Passkey 浏览器验收由前端 agent 负责。后端 agent 不得自行发布前端 `dist` 或代做前端验收；需要前端配合时写清交接状态（发布路径、备份 vhost、未完成 UI 检查）并交给前端 agent。
+
 - `.agents/` 是 AI 技能工作区，禁止读写删或纳入审查；审查/调查子任务严格只读，禁止 `--fix` 与写盘。
 - 使用 skill 前先列同类，可同时加载多个；MCP/skill 按场景选；网络检索按工具可用性选择。
 - 附件图片当前模型可见时直接看图；不可见再用视觉工具，禁止没试过就说看不到或凭文件名猜测。
