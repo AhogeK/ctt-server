@@ -136,6 +136,188 @@ None.
 ```
 BODY
 )
+body_fence_length=$(cat <<'BODY'
+## Summary
+
+A four-backtick fence contains a three-backtick run:
+
+````text
+```
+- [ ] inside the outer fence
+```
+````
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+BODY
+)
+body_fence_char=$(cat <<'BODY'
+## Summary
+
+A tilde fence contains a backtick run:
+
+~~~text
+```
+- [ ] inside the tilde fence
+```
+~~~
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+BODY
+)
+body_commented_check=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+
+<!--
+- [ ] commented-out template item
+-->
+BODY
+)
+body_commented_heading=$(cat <<'BODY'
+<!--
+## Summary
+-->
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+BODY
+)
+body_plus_bullet=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
++ [x] Self-reviewed
++ [x] Tests added
+BODY
+)
+body_star_bullet=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+* [x] Self-reviewed
+BODY
+)
+body_ordered_bullet=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+1. [x] Self-reviewed
+2) [x] Tests added
+BODY
+)
+body_ordered_unchecked=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+2. [ ] Ordered item not done
+BODY
+)
+body_plus_unchecked=$(cat <<'BODY'
+## Summary
+
+x
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
++ [ ] Plus item not done
+BODY
+)
 
 case_no=0
 last_output=
@@ -234,6 +416,27 @@ run_case 'fenced quotation is ignored' 0 \
 run_case 'checklist inside a fence is not a checklist' 1 \
   'Add a machine-checked pull request contract' "$body_all_fenced" feature/pr-contract-gates
 expect_output 'fenced checklist is not counted' 'no checked items'
+run_case 'fence run length is respected' 0 \
+  'Add a machine-checked pull request contract' "$body_fence_length" feature/pr-contract-gates
+run_case 'fence character is respected' 0 \
+  'Add a machine-checked pull request contract' "$body_fence_char" feature/pr-contract-gates
+run_case 'HTML comments are stripped' 0 \
+  'Add a machine-checked pull request contract' "$body_commented_check" feature/pr-contract-gates
+run_case 'a commented heading is not a section' 1 \
+  'Add a machine-checked pull request contract' "$body_commented_heading" feature/pr-contract-gates
+expect_output 'commented heading is named' "missing the '## Summary' section"
+run_case 'plus-bullet checklist' 0 \
+  'Add a machine-checked pull request contract' "$body_plus_bullet" feature/pr-contract-gates
+run_case 'star-bullet checklist' 0 \
+  'Add a machine-checked pull request contract' "$body_star_bullet" feature/pr-contract-gates
+run_case 'ordered checklist' 0 \
+  'Add a machine-checked pull request contract' "$body_ordered_bullet" feature/pr-contract-gates
+run_case 'ordered unchecked item' 1 \
+  'Add a machine-checked pull request contract' "$body_ordered_unchecked" feature/pr-contract-gates
+expect_output 'ordered unchecked item is named' 'unchecked checklist item'
+run_case 'plus unchecked item' 1 \
+  'Add a machine-checked pull request contract' "$body_plus_unchecked" feature/pr-contract-gates
+expect_output 'plus unchecked item is named' 'unchecked checklist item'
 
 # --- bot exemption --------------------------------------------------------
 
