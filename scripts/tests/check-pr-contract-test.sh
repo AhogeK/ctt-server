@@ -69,6 +69,42 @@ Only a summary.
 - [x] Self-reviewed
 BODY
 )
+body_checked_outside_checklist=$(cat <<'BODY'
+## Summary
+
+- [x] A checked item outside the checklist does not count.
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+No items yet.
+BODY
+)
+body_checked_in_checklist=$(cat <<'BODY'
+## Summary
+
+- [x] A checked item outside the checklist does not count.
+
+## Verification
+
+x
+
+## Residual risk
+
+None.
+
+## Checklist
+
+- [x] Self-reviewed
+BODY
+)
 body_no_items=$(cat <<'BODY'
 ## Summary
 
@@ -411,6 +447,11 @@ expect_output 'missing Residual risk is named' "missing the '## Residual risk' s
 run_case 'checklist with no items' 1 \
   'Add a machine-checked pull request contract' "$body_no_items" feature/pr-contract-gates
 expect_output 'empty checklist is named' 'no checked items'
+run_case 'checked item outside the checklist' 1 \
+  'Add a machine-checked pull request contract' "$body_checked_outside_checklist" feature/pr-contract-gates
+expect_output 'checked item outside the checklist is named' 'no checked items'
+run_case 'checked item inside the checklist' 0 \
+  'Add a machine-checked pull request contract' "$body_checked_in_checklist" feature/pr-contract-gates
 run_case 'fenced quotation is ignored' 0 \
   'Add a machine-checked pull request contract' "$body_fenced_quote" feature/pr-contract-gates
 run_case 'checklist inside a fence is not a checklist' 1 \
