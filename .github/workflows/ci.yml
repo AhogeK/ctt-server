@@ -49,6 +49,7 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
       migrations: ${{ steps.classify.outputs.migrations }}
       load_drills: ${{ steps.classify.outputs.load_drills }}
+      collab_notify: ${{ steps.classify.outputs.collab_notify }}
     steps:
       # Only a pull request needs the diff; a push answers `code=true` before
       # touching git, so cloning the history there would be pure cost.
@@ -68,6 +69,7 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "migrations=true" >> "$GITHUB_OUTPUT"
             echo "load_drills=true" >> "$GITHUB_OUTPUT"
+            echo "collab_notify=true" >> "$GITHUB_OUTPUT"
             echo "not a pull request: every gate runs"
             exit 0
           fi
@@ -76,6 +78,7 @@ jobs:
           docs_only=true
           migrations=false
           load_drills=false
+          collab_notify=false
           while IFS= read -r file; do
             # The schema a running version must survive, plus the gates and the
             # wiring that decide whether anything checks it.
@@ -93,6 +96,14 @@ jobs:
                 load_drills=true
                 ;;
             esac
+            # The notifier's four files are one contract; docs/ci.md included,
+            # because the documented boundary is part of the gate.
+            case "$file" in
+              .github/workflows/collab-notify.yml | scripts/ci/notify-collaboration.sh | \
+                scripts/tests/collab-notify-test.sh | docs/ci.md)
+                collab_notify=true
+                ;;
+            esac
             case "$file" in
               *.md|docs/*|.plans/*|memory-bank/*) ;;
               *) docs_only=false ;;
@@ -100,6 +111,7 @@ jobs:
           done < <(git diff --name-only "$base" HEAD)
           echo "migrations=$migrations" >> "$GITHUB_OUTPUT"
           echo "load_drills=$load_drills" >> "$GITHUB_OUTPUT"
+          echo "collab_notify=$collab_notify" >> "$GITHUB_OUTPUT"
           if [ "$docs_only" = true ]; then
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "documentation only: the suite, the scans and the image build are skipped"
@@ -123,13 +135,20 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.collab_notify == 'true'
 
       # The local gate and this one answer the same scope question; the test
       # fails when either loses a trigger, before Java is set up.
       - name: Check the preflight scope
         if: needs.changes.outputs.code == 'true'
         run: ./scripts/tests/preflight-scope-test.sh
+
+      # The notifier test is offline and needs no Java, and a documentation
+      # change to docs/ci.md must run it too, so it is scoped by its own
+      # classifier output instead of the code gate.
+      - name: Check the collaboration notifier
+        if: needs.changes.outputs.collab_notify == 'true'
+        run: ./scripts/tests/collab-notify-test.sh
 
       # The load gates and the fault drills are local-first too: their
       # self-tests need no k6, Docker or live stack, so a scenario, cutover
