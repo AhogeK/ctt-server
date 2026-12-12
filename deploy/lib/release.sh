@@ -409,6 +409,10 @@ fi
 
 echo "$target is serving: ${observe}s with ${measured} p95 samples, no probe failure and no 5xx"
 if [ "$rollback" -eq 1 ]; then
-  echo "release forward with: ./deploy/${stack_name}/release.sh $current"
+  # The colour the rollback left behind still runs the image the deploy job
+  # verified, so moving forward is a switch. Naming release.sh with a colour
+  # would build this checkout instead, and the digest assertion would never run.
+  echo "switch forward without rebuilding: ./deploy/${stack_name}/switch-colour.sh $current"
+  echo "release a newly published image: ./deploy/${stack_name}/release.sh --next --image <digest>"
   echo "roll back with: ./deploy/${stack_name}/release.sh --rollback"
 fi

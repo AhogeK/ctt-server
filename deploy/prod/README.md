@@ -82,6 +82,19 @@ switch and the same window; if the window on the older image breaches too, the
 script says so and leaves traffic where it is, because there is nothing healthy
 to return to.
 
+To move forward again, switch back to the colour that was serving before the
+rollback — it still runs the image the deploy job verified:
+
+```sh
+./deploy/prod/switch-colour.sh <colour>
+```
+
+Do not use `./deploy/prod/release.sh <colour>` for that. Without `--image` it
+builds the local checkout and replaces the running container, so it bypasses
+the digest assertion instead of returning to verified bytes. Only a newly
+published image is a release, and that is
+`./deploy/prod/release.sh --next --image <digest>`.
+
 ## What this proves, and what it does not
 
 The window proves that the colour now serving answers the public path, that the
