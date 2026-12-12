@@ -1,6 +1,8 @@
 # Active Context
 
-- [2026-12-13] - PR #138/#141/#142 已合并 develop：SPA 同 origin vhost（含 missing-asset 无缓存 404、rsync sudo、缺 index 的 404）、回滚正向切换提示 + 回归测试、PR 标题/checklist 机器门禁；#137 coverage 补跑 1,853 tests、指令 94.81%/分支 83.45%，证据已评论。接入机 SSH 从本机与部署机均 banner timeout，前端静态文件发布与 P7.2/P7.5 登录态验收待网络/访问权限恢复；生产仍是 0.125.2 green 服务、blue 保留旧 digest。
+- [2026-12-13] - SPA 已发布到 ctt.ahogek.com：备份并渲染 #138 vhost，`/var/www/ctt.ahogek.com` root:root 0755，rsync 47 个文件并 nginx reload；`/` 与 `/oauth/callback` 200 no-cache，hash asset immutable，missing asset 404 no-store，API 路径 cookie Secure/SameSite=Strict 且 HSTS 恰好一次。先前“SSH 阻塞”是把接入机误写成 `remote-home-ubuntu`；正确别名是 `dogyun-hk`，可从本机直连。生产仍为 0.125.2；P7.2 OAuth 需先把 0.125.4 同步到 master 并发布，P7.4/P7.5 浏览器验收未做。
+
+- [2026-12-13] - PR #138/#141/#142 已合并 develop：SPA 同 origin vhost（含 missing-asset 无缓存 404、rsync sudo、缺 index 的 404）、回滚正向切换提示 + 回归测试、PR 标题/checklist 机器门禁；#137 coverage 补跑 1,853 tests、指令 94.81%/分支 83.45%，证据已评论。接入机别名误判结论已作废：正确别名 `dogyun-hk` 可直连，SPA 已发布；生产仍是 0.125.2 green 服务、blue 保留旧 digest。
 
 - [2026-12-12] - 并发为默认（用户要求落位）：可并行子 agent 数量没有上限；独立写集、测试、审查、调研和文档切片必须同时派发，只有真实共享写集/依赖/不可并发生产操作才串行。规则写入 AGENTS §3；主 agent 用多条并行队列替代逐项 wait。
 
