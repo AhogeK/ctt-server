@@ -87,7 +87,8 @@ curl -v http://localhost:8080/ctt-server/api/v1/auth/oauth/google/authorize
 5. 观察浏览器地址栏变化
 
 **预期结果**:
-- 浏览器重定向到 `{frontendUrl}/oauth/callback?accessToken=...&refreshToken=...&termsExpired=false`
+- 浏览器重定向到 `{frontendUrl}/oauth/callback#accessToken=...&termsExpired=false`
+- `refreshToken` 不在 URL 中，只出现在 HttpOnly、SameSite=Strict 的 `ctt_refresh_token` Cookie 里
 - 数据库 `users` 表新增一条记录，`status` 为 `ACTIVE`，`password_hash` 为 `null`
 - 数据库 `user_oauth_accounts` 表新增一条记录，`provider` 为 `GITHUB`
 - `access_token_encrypted` 字段已加密存储（AES-256-GCM）
@@ -114,7 +115,8 @@ FROM user_oauth_accounts ORDER BY created_at DESC LIMIT 1;
 2. 重复 TC-OAUTH-003 的授权流程
 
 **预期结果**:
-- 浏览器重定向到 `{frontendUrl}/oauth/callback?accessToken=...&refreshToken=...&termsExpired=...`
+- 浏览器重定向到 `{frontendUrl}/oauth/callback#accessToken=...&termsExpired=...`
+- `refreshToken` 不在 URL 中，只出现在 HttpOnly、SameSite=Strict 的 `ctt_refresh_token` Cookie 里
 - `users` 表记录数不变
 - `user_oauth_accounts` 表中对应记录的 `updated_at` 更新
 - 不创建新用户
@@ -130,7 +132,8 @@ FROM user_oauth_accounts ORDER BY created_at DESC LIMIT 1;
 2. 通过 TC-OAUTH-003 的授权流程登录
 
 **预期结果**:
-- 浏览器重定向到 `{frontendUrl}/oauth/callback?accessToken=...&refreshToken=...`
+- 浏览器重定向到 `{frontendUrl}/oauth/callback#accessToken=...&termsExpired=...`
+- `refreshToken` 不在 URL 中，只出现在 HttpOnly、SameSite=Strict 的 `ctt_refresh_token` Cookie 里
 - `users` 表记录数不变（不创建新用户）
 - `user_oauth_accounts` 表新增一条记录，`user_id` 指向原用户
 - 原用户的 `password_hash` 保留（仍可用密码登录）

@@ -144,7 +144,7 @@ docker compose down && docker compose up -d --build
 OAuth 流程完成后，CTT Server 会将用户重定向到此地址。成功时路径为 `/oauth/callback`，失败时路径为 `/oauth/error`。
 
 完整重定向 URL 示例：
-- 成功：`http://localhost:5173/oauth/callback?accessToken=xxx&refreshToken=xxx`
+- 成功：`http://localhost:5173/oauth/callback#accessToken=xxx&termsExpired=false`（refreshToken 仅在 HttpOnly Cookie 中）
 - 失败：`http://localhost:5173/oauth/error?code=AUTH_013`
 
 ### ctt.security.oauth.token-encryption-key
