@@ -243,9 +243,8 @@ public class OAuthLoginOrRegisterService {
         // OAuth provider verified email - activate user directly
         newUser.verifyEmail();
 
-        // Set terms acceptance for new OAuth users (same as email-verified users)
-        newUser.setTermsAcceptedAt(Instant.now());
-        newUser.setTermsVersion(termsProperties.currentVersion());
+        // A verified provider email proves mailbox ownership, not consent to the terms. Terms stay
+        // unset until the user explicitly accepts them in the UI.
         newUser.setLastLoginAt(Instant.now());
         newUser.setLastLoginIp(clientIp);
 

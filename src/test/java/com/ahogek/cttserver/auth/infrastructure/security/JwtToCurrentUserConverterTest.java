@@ -66,7 +66,8 @@ class JwtToCurrentUserConverterTest {
                         Map.of(
                                 "email", TEST_EMAIL,
                                 "status", "ACTIVE",
-                                "authorities", "ROLE_USER"),
+                                "authorities", "ROLE_USER",
+                                "termsVersion", "1.0.0"),
                         TEST_USER_ID.toString());
 
         // When
@@ -84,6 +85,19 @@ class JwtToCurrentUserConverterTest {
         assertThat(currentUser.email()).isEqualTo(TEST_EMAIL);
         assertThat(currentUser.status()).isEqualTo(UserStatus.ACTIVE);
         assertThat(currentUser.authorities()).containsExactly("ROLE_USER");
+        assertThat(currentUser.termsVersion()).isEqualTo("1.0.0");
+    }
+
+    @Test
+    @DisplayName("convert should keep a missing terms claim null")
+    void convert_shouldKeepTermsVersionNull_whenClaimMissing() {
+        Jwt jwt =
+                createMockJwt(
+                        Map.of("email", TEST_EMAIL, "status", "ACTIVE"), TEST_USER_ID.toString());
+
+        CurrentUser currentUser = (CurrentUser) converter.convert(jwt).getPrincipal();
+
+        assertThat(currentUser.termsVersion()).isNull();
     }
 
     @Test
