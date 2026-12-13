@@ -7,6 +7,7 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -66,6 +67,9 @@ public final class UserFixtures {
      */
     public static final String DEFAULT_PASSWORD_HASH =
             "$2a$04$NxRH7YlWJkq8Q8ZyFJxJlO8ZqHbGmHvJ7kH9TqVyC8Iz6HJKvMzK.";
+
+    /** Terms version used by the test profile; fixtures accept it unless a test opts out. */
+    public static final String DEFAULT_TERMS_VERSION = "1.0.0";
 
     private UserFixtures() {}
 
@@ -171,6 +175,7 @@ public final class UserFixtures {
         private String passwordHash = DEFAULT_PASSWORD_HASH;
         private UserStatus status = UserStatus.PENDING_VERIFICATION;
         private Boolean emailVerified = false;
+        private String termsVersion = DEFAULT_TERMS_VERSION;
 
         private Builder() {}
 
@@ -225,6 +230,12 @@ public final class UserFixtures {
             return this;
         }
 
+        /** Sets the accepted terms version, or {@code null} for a user who has not accepted. */
+        public Builder termsVersion(String termsVersion) {
+            this.termsVersion = termsVersion;
+            return this;
+        }
+
         /**
          * Builds the User entity.
          *
@@ -242,6 +253,10 @@ public final class UserFixtures {
             user.setDisplayName(displayName);
             user.setPasswordHash(passwordHash);
             user.setEmailVerified(emailVerified);
+            user.setTermsVersion(termsVersion);
+            if (termsVersion != null) {
+                user.setTermsAcceptedAt(Instant.now());
+            }
 
             // Use ReflectionTestUtils to set status field (bypass state machine)
             ReflectionTestUtils.setField(user, "status", status);

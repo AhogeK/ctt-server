@@ -55,6 +55,11 @@ Server → 302 redirect to {frontendUrl}/oauth/callback#accessToken=...&termsExp
 The refresh token is never part of the redirect URL; it is set only as the HttpOnly, SameSite=Strict
 `ctt_refresh_token` cookie scoped to the refresh endpoint.
 
+OAuth-only registration does not record terms acceptance: the first callback returns
+`termsExpired=true`, and web-session access to protected endpoints stays blocked with `AUTH_019`
+until the user calls `POST /api/v1/auth/terms/accept`. Existing API keys are outside this gate; the
+one-time backfill revokes keys whose owner had implicit consent.
+
 **Error Handling**: All OAuth errors redirect to `{frontendUrl}/oauth/error?code={errorCode}`.
 
 ### User Profile

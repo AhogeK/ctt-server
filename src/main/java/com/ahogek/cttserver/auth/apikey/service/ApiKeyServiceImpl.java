@@ -10,6 +10,7 @@ import com.ahogek.cttserver.auth.apikey.dto.CreateApiKeyResponse;
 import com.ahogek.cttserver.auth.apikey.entity.ApiKey;
 import com.ahogek.cttserver.auth.apikey.repository.ApiKeyRepository;
 import com.ahogek.cttserver.common.config.properties.SecurityProperties;
+import com.ahogek.cttserver.common.config.properties.TermsProperties;
 import com.ahogek.cttserver.common.exception.ConflictException;
 import com.ahogek.cttserver.common.exception.ErrorCode;
 import com.ahogek.cttserver.common.exception.ForbiddenException;
@@ -56,6 +57,7 @@ public class ApiKeyServiceImpl implements ApiKeyService {
     private final UserRepository userRepository;
     private final ApiKeyHasher apiKeyHasher;
     private final AuditLogService auditLogService;
+    private final TermsProperties termsProperties;
     private final int maxKeysPerUser;
 
     public ApiKeyServiceImpl(
@@ -63,11 +65,13 @@ public class ApiKeyServiceImpl implements ApiKeyService {
             UserRepository userRepository,
             ApiKeyHasher apiKeyHasher,
             AuditLogService auditLogService,
-            SecurityProperties securityProperties) {
+            SecurityProperties securityProperties,
+            TermsProperties termsProperties) {
         this.apiKeyRepository = apiKeyRepository;
         this.userRepository = userRepository;
         this.apiKeyHasher = apiKeyHasher;
         this.auditLogService = auditLogService;
+        this.termsProperties = termsProperties;
         this.maxKeysPerUser = securityProperties.apiKey().maxKeysPerUser();
     }
 
@@ -84,6 +88,16 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         // method, and without this check it would issue a key for an account that no longer exists.
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw createUserInactiveException(user.getStatus());
+        }
+
+        // A web token minted before consent was revoked can still be valid for its TTL.
+        // Checking the persisted version prevents that window from minting a durable API key that
+        // bypasses the JWT terms gate forever.
+        String currentTerms = termsProperties.currentVersion();
+        if (currentTerms == null
+                || currentTerms.isBlank()
+                || !currentTerms.equals(user.getTermsVersion())) {
+            throw new ForbiddenException(ErrorCode.AUTH_019, "Terms not accepted");
         }
 
         long activeCount = apiKeyRepository.countByUserIdAndRevokedAtIsNull(userId);

@@ -110,8 +110,8 @@ class OAuthLoginOrRegisterServiceTermsTest {
     }
 
     @Test
-    @DisplayName("should set termsVersion to current version when registering new OAuth user")
-    void shouldSetTermsVersion_whenRegisteringNewOAuthUser() {
+    @DisplayName("should keep termsVersion unset when registering new OAuth user")
+    void shouldNotSetTermsVersion_whenRegisteringNewOAuthUser() {
         when(oauthAccountRepository.findByProviderAndProviderUserId(
                         OAuthProvider.GITHUB, String.valueOf(GITHUB_USER_ID)))
                 .thenReturn(Optional.empty());
@@ -125,12 +125,12 @@ class OAuthLoginOrRegisterServiceTermsTest {
         verify(userRepository).save(userCaptor.capture());
 
         User savedUser = userCaptor.getValue();
-        assertThat(savedUser.getTermsVersion()).isEqualTo(CURRENT_TERMS_VERSION);
+        assertThat(savedUser.getTermsVersion()).isNull();
     }
 
     @Test
-    @DisplayName("should set termsAcceptedAt to current timestamp when registering new OAuth user")
-    void shouldSetTermsAcceptedAt_whenRegisteringNewOAuthUser() {
+    @DisplayName("should keep termsAcceptedAt unset when registering new OAuth user")
+    void shouldNotSetTermsAcceptedAt_whenRegisteringNewOAuthUser() {
         when(oauthAccountRepository.findByProviderAndProviderUserId(
                         OAuthProvider.GITHUB, String.valueOf(GITHUB_USER_ID)))
                 .thenReturn(Optional.empty());
@@ -144,13 +144,12 @@ class OAuthLoginOrRegisterServiceTermsTest {
         verify(userRepository).save(userCaptor.capture());
 
         User savedUser = userCaptor.getValue();
-        assertThat(savedUser.getTermsAcceptedAt()).isNotNull();
+        assertThat(savedUser.getTermsAcceptedAt()).isNull();
     }
 
     @Test
-    @DisplayName(
-            "should return termsExpired=false when new OAuth user registered with current terms")
-    void shouldReturnTermsExpiredFalse_whenNewOAuthUserRegistered() {
+    @DisplayName("should return termsExpired=true when new OAuth user has not accepted terms")
+    void shouldReturnTermsExpiredTrue_whenNewOAuthUserRegistered() {
         when(oauthAccountRepository.findByProviderAndProviderUserId(
                         OAuthProvider.GITHUB, String.valueOf(GITHUB_USER_ID)))
                 .thenReturn(Optional.empty());
@@ -167,7 +166,7 @@ class OAuthLoginOrRegisterServiceTermsTest {
                                         null))
                         .response();
 
-        assertThat(response.termsExpired()).isFalse();
+        assertThat(response.termsExpired()).isTrue();
     }
 
     private GitHubUserInfo createGitHubUserInfo() {
