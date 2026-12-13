@@ -45,6 +45,7 @@ public class JwtToCurrentUserConverter
         String statusStr = jwt.getClaimAsString("status");
         String authoritiesStr = jwt.getClaimAsString("authorities");
         String sessionIdStr = jwt.getClaimAsString("sid");
+        String termsVersion = jwt.getClaimAsString("termsVersion");
 
         UserStatus status = (statusStr != null) ? UserStatus.valueOf(statusStr) : UserStatus.ACTIVE;
 
@@ -67,7 +68,8 @@ public class JwtToCurrentUserConverter
                         CurrentUser.AuthenticationType.WEB_SESSION,
                         (sessionIdStr != null && !sessionIdStr.isBlank())
                                 ? UUID.fromString(sessionIdStr)
-                                : null);
+                                : null,
+                        termsVersion);
 
         return new UsernamePasswordAuthenticationToken(
                 currentUser, jwt.getTokenValue(), grantedAuthorities);

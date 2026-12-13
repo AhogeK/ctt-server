@@ -752,7 +752,7 @@ All security-relevant events are recorded using a five-tuple model:
 | **Credentials** | `PASSWORD_CHANGED`, `PASSWORD_SET`, `PASSWORD_RESET_REQUESTED`, `PASSWORD_RESET_EMAIL_NOT_FOUND`, `API_KEY_REVOKED`                      |
 | **OAuth**       | `OAUTH_LOGIN_SUCCESS`, `OAUTH_REGISTER_SUCCESS`, `OAUTH_BIND_SUCCESS`, `OAUTH_UNBIND_SUCCESS`, `OAUTH_LOGIN_FAILURE`                     |
 | **Security**    | `RATE_LIMIT_EXCEEDED`, `UNAUTHORIZED_ACCESS`, `CSRF_VIOLATION`                                                                           |
-| **Terms**       | `TERMS_ACCEPTED`                                                                                                                         |
+| **Terms**       | `TERMS_ACCEPTED`, `TERMS_CONSENT_REVOKED`                                                                                                |
 
 ### Log Desensitization (Two-Layer Defense)
 
@@ -1037,11 +1037,29 @@ Users must accept the current terms version before accessing protected endpoints
 
 ### Enforcement
 
-A `TermsCheckFilter` runs after JWT authentication and checks the `termsVersion` claim in the JWT against the configured current version.
+A `TermsCheckFilter` runs after authentication and reads the `termsVersion` carried by the
+authenticated web-session identity against the configured current version.
 
 - If versions match: request proceeds
-- If versions mismatch: 403 Forbidden with `AUTH_019` error code
+- If the claim is missing or blank, or the versions mismatch: 403 Forbidden with `AUTH_019`
 - Public endpoints are exempt from terms checking
+- OAuth-only registration never records acceptance. Password registration records the explicit
+  version carried by the request, and `POST /api/v1/auth/terms/accept` records acceptance for an
+  existing session
+- API-key principals are outside the JWT terms gate; the one-time backfill revokes active keys whose
+  owner had implicit OAuth consent
+- The backfill clears stored columns, not already minted access tokens: those keep their old claim
+  until the access-token TTL expires, while refresh rotation mints a token with an empty claim that
+  the filter rejects. Deploy during a low-traffic window and make the new code the only OAuth writer
+  before the backfill; the migration also increments the row version to reject stale writes.
+- Acceptance audit rows are written asynchronously and pruned after the production retention
+  period. The backfill therefore treats a missing `TERMS_ACCEPTED` row as evidence only inside the
+  creation-time window; a narrow false-revoke remains possible if a user explicitly accepted within
+  seconds of registration and the audit row was never persisted or has since been pruned.
+- A narrow source gap remains for an OAuth-registered user who later set a password and then
+  unlinked the provider: the OAuth binding row no longer exists, so the backfill cannot identify
+  the account. A pure OAuth-only account cannot unlink its last login method; this affects only the
+  set-password-then-unlink subset.
 
 ### Configuration
 
@@ -1156,8 +1174,8 @@ The server sets authentication cookies automatically on login/refresh. The front
 | 401         | `AUTH_002`       | Token expired          | Call refresh endpoint             |
 | 401         | `AUTH_003`       | Invalid token          | Redirect to login                 |
 | 403         | `AUTH_004`       | Account locked         | Show countdown with `retryAfter`  |
-| 403         | `AUTH_019`       | Terms version expired  | Show terms acceptance dialog      |
-| 403         | `USER_008`       | Terms not accepted     | Show terms acceptance dialog      |
+| 403         | `AUTH_019`       | Terms missing or expired | Show terms acceptance dialog    |
+| 400         | `USER_008`       | Registration supplied an unexpected terms version | Refresh config or client |
 | 409         | `COMMON_003`     | Duplicate request      | Show "already processing" message |
 | 429         | `RATE_LIMIT_001` | Rate limited           | Show retry message                |
 
