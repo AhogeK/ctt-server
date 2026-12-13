@@ -163,6 +163,9 @@ public enum AuditAction {
     /** Terms of service accepted by user. */
     TERMS_ACCEPTED("Terms of service accepted by user"),
 
+    /** Implicit OAuth registration consent withdrawn because the user never accepted. */
+    TERMS_CONSENT_REVOKED("Implicit terms acceptance revoked; user consent was never recorded"),
+
     /** New API key generated for device or service. */
     API_KEY_CREATED("New API key generated"),
 

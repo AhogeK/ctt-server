@@ -10,6 +10,7 @@ import com.ahogek.cttserver.auth.apikey.entity.ApiKey;
 import com.ahogek.cttserver.auth.apikey.enums.ApiKeyScope;
 import com.ahogek.cttserver.auth.apikey.repository.ApiKeyRepository;
 import com.ahogek.cttserver.common.config.properties.SecurityProperties;
+import com.ahogek.cttserver.common.config.properties.TermsProperties;
 import com.ahogek.cttserver.common.exception.ConflictException;
 import com.ahogek.cttserver.common.exception.ErrorCode;
 import com.ahogek.cttserver.common.exception.ForbiddenException;
@@ -69,6 +70,7 @@ class ApiKeyServiceImplTest {
         user = new User();
         user.setId(USER_ID);
         ReflectionTestUtils.setField(user, "status", UserStatus.ACTIVE);
+        user.setTermsVersion("1.0.0");
         SecurityProperties securityProperties =
                 new SecurityProperties(
                         null,
@@ -85,7 +87,8 @@ class ApiKeyServiceImplTest {
                         userRepository,
                         apiKeyHasher,
                         auditLogService,
-                        securityProperties);
+                        securityProperties,
+                        new TermsProperties("1.0.0", null));
     }
 
     @Nested
@@ -134,6 +137,20 @@ class ApiKeyServiceImplTest {
                             AuditAction.API_KEY_CREATED,
                             ResourceType.API_KEY,
                             KEY_ID.toString());
+        }
+
+        @Test
+        @DisplayName("shouldRefuseToMintAKey_whenPersistedTermsAreNotAccepted")
+        void shouldRefuseToMintAKey_whenPersistedTermsAreNotAccepted() {
+            CreateApiKeyRequest request =
+                    new CreateApiKeyRequest("Key", Set.of(ApiKeyScope.READ), null, null);
+            user.setTermsVersion(null);
+            given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
+
+            assertThatThrownBy(() -> apiKeyService.createApiKey(USER_ID, request))
+                    .isInstanceOf(ForbiddenException.class)
+                    .hasMessageContaining("Terms not accepted");
+            then(apiKeyRepository).should(never()).saveAndFlush(any());
         }
 
         @Test

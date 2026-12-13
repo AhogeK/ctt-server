@@ -1055,34 +1055,33 @@ Users must accept the current terms version before accessing protected endpoints
 ```
 User accesses protected endpoint
         ↓
-JwtTermsVersionFilter checks JWT claims
+TermsCheckFilter reads termsVersion from the authenticated identity
         ↓
-termsVersion matches current config?
+Claim present and equal to the current version?
         ├── Yes → Continue to endpoint
-        └── No  → 403 USER_008 (Terms acceptance required)
+        └── No (missing, blank or outdated) → 403 AUTH_019
         ↓
-POST /api/v1/auth/terms/accept {"termsVersion": "1.0"}
+POST /api/v1/auth/terms/accept (JWT, no body)
         ↓
-UserService.acceptTerms(userId, termsVersion)
+UserService.acceptTermsAndIssueTokens(userId, sessionId)
         ↓
-1. Validate termsVersion matches current config
-2. Update user.termsAcceptedAt and user.termsVersion
-3. Return 200
+1. Update user.termsAcceptedAt and user.termsVersion
+2. Issue new access and refresh tokens
+3. Audit TERMS_ACCEPTED
 ```
 
 ### Endpoints
 
-| Endpoint                         | Method | Description                                                                 |
-|----------------------------------|--------|-----------------------------------------------------------------------------|
-| `POST /api/v1/auth/terms/accept` | POST   | Accept current terms version — body: `{"termsVersion": "1.0"}` → 200 or 400 |
+| Endpoint                         | Method | Description                                                        |
+|----------------------------------|--------|--------------------------------------------------------------------|
+| `POST /api/v1/auth/terms/accept` | POST   | Accept the current terms version (requires JWT, no request body) → 200 |
 
 ### Error Handling
 
-| Scenario                          | Error Code | HTTP Status |
-|-----------------------------------|------------|-------------|
-| Terms not accepted (filter)       | `USER_008` | 403         |
-| Terms version expired             | `AUTH_019` | 403         |
-| Invalid terms version             | `USER_008` | 400         |
+| Scenario                                      | Error Code | HTTP Status |
+|-----------------------------------------------|------------|-------------|
+| Terms claim missing, blank or outdated        | `AUTH_019` | 403         |
+| Registration supplies an unexpected version   | `USER_008` | 400         |
 
 ### API Key Authentication Flow (Phase O)
 
@@ -1150,23 +1149,11 @@ rejected with `AUTH_004` / `AUTH_005` / `AUTH_006` / `AUTH_022` before `last_use
 
 ### Error Response Examples
 
-**USER_008 — Terms acceptance required**:
-```json
-{
-  "code": "USER_008",
-  "message": "Terms acceptance required",
-  "details": [],
-  "traceId": "...",
-  "httpStatus": 403,
-  "timestamp": "2026-05-08T..."
-}
-```
-
-**AUTH_019 — Terms version expired**:
+**AUTH_019 — Terms version missing, blank or outdated**:
 ```json
 {
   "code": "AUTH_019",
-  "message": "Terms version expired",
+  "message": "Terms version expired, please re-accept",
   "details": [],
   "traceId": "...",
   "httpStatus": 403,
@@ -1176,10 +1163,18 @@ rejected with `AUTH_004` / `AUTH_005` / `AUTH_006` / `AUTH_022` before `last_use
 
 ### Key Design Decisions
 
-1. **JWT-Based Tracking**: Terms version stored in JWT claims, validated by filter on each request
+1. **JWT-Based Tracking**: Terms version is carried by the JWT claim into the authenticated
+   identity, then validated by the filter on each web-session request
 2. **Version Comparison**: Filter compares JWT `termsVersion` against current config value
 3. **Graceful Enforcement**: Only protected endpoints blocked; public endpoints (login, register) remain accessible
-4. **Audit Trail**: Terms acceptance logged with `TERMS_ACCEPTED` audit action
+4. **Audit Trail**: Terms acceptance logged with `TERMS_ACCEPTED`; the one-time backfill that
+   withdraws consent recorded without a user action logs `TERMS_CONSENT_REVOKED`
+5. **No implicit OAuth consent**: OAuth-only registration never writes
+   `termsAcceptedAt`/`termsVersion`. Password registration records the explicit version carried by
+   the registration request, and `POST /api/v1/auth/terms/accept` records acceptance for an existing
+   session. A null web-token version is treated as not accepted, not as a pre-terms compatibility
+   exemption. API keys are exempt while valid; the historical backfill revokes keys whose owner's
+   consent was implicit.
 
 ---
 
