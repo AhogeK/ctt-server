@@ -485,6 +485,17 @@ than forward:
 ./deploy/prod/release.sh --rollback
 ```
 
+**Migration boundary — terms consent (v0.125.5).** After
+`V20261213120000__revoke_implicit_oauth_terms_acceptance.sql` has been applied,
+do **not** roll back to `<=0.125.4` with `--rollback`: the old filter accepts a
+missing or blank terms claim and the old OAuth registration writes implicit
+consent, so a switch back silently restores the defect. Drain all old-version
+instances before running the migration, and make the new code the only OAuth
+writer. If the observation window fails after the migration, forward-fix and
+release a newer digest. Restoring a pre-migration database snapshot is an
+irreversible data decision and needs two independent reviewers before it is
+considered; it must never be treated as a routine rollback.
+
 To move forward again, switch to the colour that was serving before the
 rollback. It still runs the image the deploy job verified, so the switch is the
 whole step; `./deploy/prod/release.sh <colour>` without `--image` would build

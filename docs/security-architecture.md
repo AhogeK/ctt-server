@@ -1052,6 +1052,10 @@ authenticated web-session identity against the configured current version.
   until the access-token TTL expires, while refresh rotation mints a token with an empty claim that
   the filter rejects. Deploy during a low-traffic window and make the new code the only OAuth writer
   before the backfill; the migration also increments the row version to reject stale writes.
+- After `V20261213120000` is applied, rolling back to `<=0.125.4` is unsafe: the old filter accepts
+  a missing or blank claim and the old OAuth registration writes implicit consent again. Drain old
+  instances before the migration and forward-fix after a failed window; see the operations runbook
+  for the migration boundary.
 - Acceptance audit rows are written asynchronously and pruned after the production retention
   period. The backfill therefore treats a missing `TERMS_ACCEPTED` row as evidence only inside the
   creation-time window; a narrow false-revoke remains possible if a user explicitly accepted within
