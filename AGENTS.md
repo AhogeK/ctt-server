@@ -44,7 +44,8 @@
 - **GitHub 看板事件驱动**：PR/issue/CI 状态必须用 GitHub 事件（`pull_request`、`issues`、`issue_comment`、`pull_request_review`、`workflow_run` 等）或由事件触发的 workflow/通知驱动，主 agent 不对 PR/issue 列表做高频轮询；`gh api` 只用于事件到达后的定点读取、写操作与低频对账。GitHub Actions 官方事件表没有 Projects v2 触发器，Projects 只能低频显式查询或将来接外部 webhook，不得声称已事件化。事件通知必须有明确的事件类型、去重与静默规则，避免 subagent 往返造成轰炸。
 - **流程优化与事故持久化**：任何 agent 调度、并行、PR/issue 粒度或命名、worktree、等待/通知、评审收敛、清理事故的改进，必须同批写入 `AGENTS.md`、`memory-bank` 与必要的 `.omp` evidence；口头约定与“我明白”无效。规则不落盘视为未完成。
 - **P4 阶段同步触发**：P4.1–P4.6 阶段表全部收口为 ✅ 后，按常规节奏发一轮 master 非 AI 同步 PR；任一行为 🚧 时不常规提前同步。例外仅在某行的真实执行依赖只存在于 develop 的生产前置能力、且不提前会使该行无法安全执行时成立：先由两路独立 reviewer 取证确认，再发一轮仅限非 AI 路径的前置同步 PR；例外不把该行提前标 ✅、不降低验收、不替代阶段收口后的常规同步（无差异则不重复发 PR）。P4.4 已由双审确认生产 0 用户/0 TOTP 密文时用 staging 彩排，不触发例外。
-- develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop、git reset 到初始状态。
+- develop PR 不触发 CI（CI 只守 master 与手动触发）；禁止直推 master、整分支合并 develop。
+- 禁止 `git reset --hard`：同步 develop 只能在 clean 工作树上用 `git merge --ff-only`/`git pull --ff-only`；存在未提交改动必须先纳入当前任务提交或经用户确认处理，禁止为同步而丢弃改动。
 
 ## 3. 决策、边界与协作
 
@@ -70,6 +71,8 @@
 ## 4. 代码与依赖
 
 - 项目一致性优先：先 grep 现有 ErrorCode、命名和服务模式，冲突时按证据和独立评审定夺。
+- Clean Code 是代码默认约束：意图命名、单一职责、小函数、消除重复与死代码、不为“以后可能用”提前抽象；先让逻辑可读，再考虑优化。注释只解释 why 与约束，不解释 what。
+- TLA+ 或等价模型检查用于状态机、并发、重试、权限与迁移等高风险逻辑：先写有限状态模型与安全/活性不变量，把模型反例先落成测试；TLA+ 只覆盖模型，不声称覆盖真实无限路径，不适用时说明原因并给性质测试/穷举边界。
 - 语言按读者：用户内容中文；开源内容（代码、注释、日志、docs、README、提交信息、PR/issue/release notes）英文；AI 文件按用途，开源 AI 文件用英文；i18n 数据与原文照原样。
 - Clean Code 注释：公共 API Javadoc、复杂算法 Why、警示保留；解释代码做了什么、冗余、注释掉代码、TODO/FIXME 不留。Java 优先 `record`/`sealed class`/pattern matching，避免 Lombok；命名 PascalCase/camelCase/UPPER_SNAKE_CASE/全小写包。
 - OpenAPI：DTO/Response 与字段 `@Schema(description, example)`，校验注解齐全，`@ApiResponse` 带 content，错误响应独立示例，示例代码可达，版本不硬编码。可空键必须存在时加 `@JsonInclude(Include.ALWAYS)`，断言按键检查。
