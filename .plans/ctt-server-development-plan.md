@@ -2471,7 +2471,7 @@ sequenceDiagram
 | P6.3 ✅ | 记忆与状态行收口；运行时代码有改动则 PATCH+1 | 0.125.1 收口 P5.1/P5.2 状态行，同批更新 `progress.md`/`activeContext.md`；P7 的缺口保留为 🚧。 | 低 |
 | P6.4 ✅ | 安全与运维文档收口：补 `SECURITY.md`（漏洞上报渠道与响应时限）；`docs/security-architecture.md` 与 `docs/api-governance.md` 已覆盖分层与限流，不再重复写；runbook 见 P6.1 | `#106` 交付 `SECURITY.md`：邮箱私密渠道、响应时限、报告证据与 in-scope targets；runbook 六类故障矩阵见 P6.1；两份既有安全文档未重复扩写。 | 低 |
 
-##### P7 对外接入（P7.1–P7.5）
+##### P7 对外接入（P7.1–P7.6）
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
@@ -2480,6 +2480,8 @@ sequenceDiagram
 | P7.3 🚧 | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 代码已交付（#113）：CSRF cookie `Path=/`/`Secure`/`SameSite=Strict`、refresh cookie path 由 context-path 推导、CORS 允许 `X-XSRF-TOKEN`、边缘自生成响应统一 HSTS；`CorsConfigTest`/`CsrfCookieConfigTest`/`SecurityPropertiesTest` 与边缘 HSTS 容器测试通过。生产跨域与 Cookie 验收未执行。 | 中 |
 | P7.4 🚧 | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 启动校验与 secret 挂载已交付（#115），resend 验证也要求 token（#112）：prod 缺 key、占位或官方测试 key 时启动失败，`HCAPTCHA_SECRET_KEY` 走文件 secret。生产 site key/secret、无 token 拒绝与真实 token 通过尚未验收。 | 中 |
 | P7.5 🚧 | **Passkey 与二次验证凭据切正式**：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`（prod 配置无默认值，缺了会启动失败）；`TOTP_ENCRYPTION_KEY` 换成正式随机密钥（仓库里的开发后备值是公开常量，prod 已禁用它）；确认恢复码的 `recovery-code-count`（默认 10）与“一次性消费”语义。**rp-id 是长期承诺：改它会让已注册的 Passkey 全部失效 ⇒ 必须在正式域名首次上线前定死** | 生产 `PASSKEY_RP_ID`/origins、`TOTP_ENCRYPTION_KEY` 与恢复码验收尚未执行；rp-id 必须在正式域名首次上线前定死，本轮不改。 | 中 |
+
+| P7.6 🚧 | OAuth 首次登录不得默认记录条款同意：移除建号时的 `termsAcceptedAt`/`termsVersion` 写入；`TermsCheckFilter` 从已认证身份读取条款声明并把 null/空白按未同意拒绝；迁移撤销历史隐式同意并留审计 | 代码侧已交付：新 OAuth 账号保持条款为空、回调 `termsExpired=true`；JWT 转换器把 `termsVersion` 带进 `CurrentUser`，过滤器不再重复解析 `Authorization` header，消除 trim 差异绕过。`V20261213120000` 只处理有 OAuth 绑定、建号时间窗内、无 `TERMS_ACCEPTED` 的账号；OAuth 绑定时间与建号时间一致是持久判据，覆盖后设/重置密码的 OAuth 账号，递增 `version` 防旧实例脏写，并撤销这些账号的活跃 API key、分别写 `TERMS_CONSENT_REVOKED`/`API_KEY_REVOKED`。集成测试证实显式同意、密码注册账号和 API key 保留路径正确；目标单测 9/12/1/3 与全量 `clean build jacocoTestCoverageVerification` green。复审、发布与生产首次 GitHub 登录后回调弹窗验证未完成。 | 高 |
 
 > 状态列含义：**✅ 已完成** · **🚧 部分完成**（缺口写在条目里）· 未标记 = 未开工。
 

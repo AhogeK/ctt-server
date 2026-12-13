@@ -1,5 +1,7 @@
 # Active Context
 
+- [2026-12-13] - OAuth 条款默认同意事故（v0.125.5 修复，待评审/发布）：前端生产证据显示 GitHub 首次登录账号未出现条款弹窗却被记为 `terms 1.0.0`；根因是 `OAuthLoginOrRegisterService.registerNewUser` 把“第三方验证邮箱”误当“已同意条款”。修复移除两行写入，`TermsCheckFilter` 改从已认证 `CurrentUser.termsVersion()` 读取（JWT 转换器填充），null/blank 按未同意 403 `AUTH_019`，不再解析可能被 trim 差异绕过的 `Authorization` header；迁移 `V20261213120000` 撤销历史隐式同意、覆盖后设/重置密码账号、递增 version 防旧实例脏写并撤销受影响 API key，写 `TERMS_CONSENT_REVOKED`/`API_KEY_REVOKED`。目标单测与全量 `clean build jacocoTestCoverageVerification` 通过；两路独立评审四轮收敛后均 APPROVE（过滤器从认证身份取声明、持久 OAuth 时间窗回填、API key 重签门禁、审计 ext 与残余窗口均已记录）；公开提交隐私门 green，并前向脱敏了一条历史归档家目录路径。生产发布与真实 GitHub 首次登录弹窗验证未完成，不宣称上线。
+
 - [2026-12-13] - 后端收口与前端交接：ctt-server 无 open PR/issue；P7.1/P7.3 后端证据、生产 0.125.4、SPA 上线均完成。P7.2/P7.4/P7.5 的 GitHub 登录、真实 hCaptcha、Passkey/TOTP 浏览器验收已建 ctt-web#2，由前端 agent 负责；在后端标记它们完成前必须等该 issue 的证据，不虚报计划完成。
 
 - [2026-12-13] - 前后端归属纠正（用户）：后端 0.125.4 已在生产 blue 服务，但 ctt-web 的发布与 OAuth/hCaptcha/Passkey 浏览器验收由前端 agent 负责；本次我误发布了 SPA，已停止继续操作并关闭登录 tab，交接当前 vhost/静态文件与备份。AGENTS §7 已加边界；后端侧除前端验收外已完成。
