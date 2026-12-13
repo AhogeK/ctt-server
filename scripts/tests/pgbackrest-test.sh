@@ -187,8 +187,8 @@ cat >"$fixture/info.json" <<'EOF'
     "name": "ctt-prod",
     "status": { "code": 0, "message": "ok" },
     "backup": [
-      { "type": "full", "timestamp": { "seconds": 1765123200 } },
-      { "type": "diff", "timestamp": { "seconds": 1765209600 } }
+      { "type": "full", "timestamp": { "start": 1765123180, "stop": 1765123200 } },
+      { "type": "diff", "timestamp": { "start": 1765209580, "stop": 1765209600 } }
     ]
   }
 ]
@@ -202,19 +202,23 @@ chmod +x "$fixture/bin/pgbackrest-info"
 if [ -x "$root/deploy/backup/bin/metrics.sh" ]; then
   PATH="$fixture/bin:$PATH" "$root/deploy/backup/bin/metrics.sh" \
     --textfile-dir "$fixture/textfile" --pgbackrest-bin pgbackrest-info \
-    >/dev/null 2>&1 || true
+    --now 1765305600 >/dev/null 2>&1 || true
   metrics=$(cat "$fixture/textfile/pgbackrest.prom" 2>/dev/null || true)
   case "$metrics" in
     *'ctt_pgbackrest_status'*) pass ;;
     *) fail_case 'metrics contain stanza status' "$metrics" ;;
   esac
   case "$metrics" in
-    *'ctt_pgbackrest_full_backup_age_seconds'*) pass ;;
-    *) fail_case 'metrics contain full backup age' "$metrics" ;;
+    *'ctt_pgbackrest_full_backup_age_seconds{stanza="ctt-prod"} 182400'*) pass ;;
+    *) fail_case 'full backup age uses the JSON stop timestamp' "$metrics" ;;
+  esac
+  case "$metrics" in
+    *'ctt_pgbackrest_last_backup_timestamp_seconds{stanza="ctt-prod"} 1765209600'*) pass ;;
+    *) fail_case 'last backup timestamp uses the JSON stop timestamp' "$metrics" ;;
   esac
   PATH="$fixture/bin:$PATH" "$root/deploy/backup/bin/metrics.sh" \
     --textfile-dir "$fixture/textfile" --pgbackrest-bin pgbackrest-info \
-    --verify-status 0 >/dev/null 2>&1 || true
+    --verify-status 0 --now 1765305600 >/dev/null 2>&1 || true
   verify_metrics=$(cat "$fixture/textfile/pgbackrest.prom" 2>/dev/null || true)
   case "$verify_metrics" in
     *'ctt_pgbackrest_verify_status{stanza="ctt-prod"} 0'*) pass ;;

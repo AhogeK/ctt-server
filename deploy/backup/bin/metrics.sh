@@ -13,6 +13,7 @@ pgbackrest_bin="pgbackrest"
 stanza="ctt-prod"
 check_status=""
 verify_status=""
+now_override=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,6 +37,11 @@ while [ $# -gt 0 ]; do
       verify_status=$2
       shift 2
       ;;
+    --now)
+      [ $# -ge 2 ] || { echo "--now needs a Unix timestamp" >&2; exit 2; }
+      now_override=$2
+      shift 2
+      ;;
     -h|--help)
       sed -n '2,7p' "$0"
       exit 0
@@ -51,6 +57,9 @@ esac
 case "$verify_status" in
   ''|0|1) ;;
   *) echo "--verify-status must be 0 or 1" >&2; exit 2 ;;
+esac
+case "$now_override" in
+  ''|*[!0-9]*) [ -z "$now_override" ] || { echo "--now must be a Unix timestamp" >&2; exit 2; } ;;
 esac
 
 mkdir -p -- "$textfile_dir"
@@ -72,6 +81,7 @@ stanza_name = sys.argv[1]
 override = sys.argv[2]
 verify_override = sys.argv[3]
 info_status = int(sys.argv[4])
+now = int(sys.argv[5]) if sys.argv[5] else int(time.time())
 raw = sys.stdin.read()
 row = None
 
@@ -91,11 +101,11 @@ if row is None:
     last_time = 0
 else:
     status = 1 if row.get("status", {}).get("code", 1) == 0 else 0
-    now = int(time.time())
     full_times = []
     last_time = 0
     for backup in row.get("backup", []):
-        seconds = int(backup.get("timestamp", {}).get("seconds", 0))
+        timestamp = backup.get("timestamp", {})
+        seconds = int(timestamp.get("stop", timestamp.get("seconds", timestamp.get("start", 0))))
         last_time = max(last_time, seconds)
         if backup.get("type") == "full":
             full_times.append(seconds)
@@ -124,7 +134,7 @@ else:
 print("# HELP ctt_pgbackrest_verify_status Last repository verify result; 1 when ok.")
 print("# TYPE ctt_pgbackrest_verify_status gauge")
 print(f"ctt_pgbackrest_verify_status{{stanza=\"{stanza_name}\"}} {verify}")
-' "$stanza" "$check_status" "$verify_status" "$info_status" >"$tmp"
+' "$stanza" "$check_status" "$verify_status" "$info_status" "$now_override" >"$tmp"
 
 chmod 0644 "$tmp"
 mv -f "$tmp" "$textfile_dir/pgbackrest.prom"
