@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish pgBackRest state as node_exporter textfile metrics (P4.1).
 #
-#   ./deploy/backup/bin/metrics.sh [--textfile-dir DIR] [--pgbackrest-bin CMD] [--status 0|1] [--verify-status 0|1]
+#   ./deploy/backup/bin/metrics.sh [--textfile-dir DIR] [--pgbackrest-bin CMD] [--status 0|1] [--verify-status 0|1] [--now EPOCH]
 #
 # Runs after a backup or check as the postgres OS user. A failure to read
 # pgBackRest information is itself a failed status: the previous green sample
