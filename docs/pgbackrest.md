@@ -109,11 +109,15 @@ on a failure path. The digest proves transfer integrity only: recoverability is
 proved by a later restore drill from the decrypted copy.
 
 The sender uses a dedicated SSH key whose access-side `authorized_keys` entry
-runs a forced receiver command, not a shell. The entry also pins the deploy
-host's egress address with `from="<address>"`, disables PTY and all forwarding,
-and points to a fixed receiver root. The sender uses `BatchMode=yes`, strict
-checking against a pinned `known_hosts` file, no agent forwarding and cleared
-forwardings. The access account is least privileged and is not root.
+runs a forced receiver command, not a shell. The entry uses `restrict` to disable
+PTY and all forwarding and points to a fixed receiver root. It deliberately does
+not pin a `from="<address>"` source: the deployment host's egress is dynamic and
+its HTTP and SSH paths differ, so a source pin fails closed on the next network
+change and turns a healthy backup chain into a weekly critical alert. Source
+binding should be restored only when a stable, operator-controlled egress or
+tunnel address exists. The sender uses `BatchMode=yes`, strict checking against
+a pinned `known_hosts` file, no agent forwarding and cleared forwardings. The
+access account is least privileged, password-locked and is not root.
 
 The producer is a user-level systemd service and timer, not a root unit. After
 installing `age` with `scripts/install.sh --tool age`, install the producer,
