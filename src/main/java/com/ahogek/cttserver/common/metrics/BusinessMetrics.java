@@ -121,8 +121,10 @@ public class BusinessMetrics {
     public enum MailBudgetScope {
         /** The installation-wide daily budget is exhausted. */
         GLOBAL,
-        /** The recipient's daily budget is exhausted. */
-        RECIPIENT
+        /** The recipient's daily budget for one business type is exhausted. */
+        RECIPIENT,
+        /** The client IP's daily budget is exhausted. */
+        CLIENT_IP
     }
 
     /** Whether an audit event reached the database. */
