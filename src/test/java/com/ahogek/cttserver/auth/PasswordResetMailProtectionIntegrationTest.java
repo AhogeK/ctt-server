@@ -43,9 +43,11 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
  * Proves the password reset request endpoint stays an anti-enumeration surface when the daily
  * sending budget rejects the notification.
  *
- * <p>The per-recipient budget is lowered to one for this context: a verification mail spends it, so
- * the reset request is the call that meets {@code RATE_LIMIT_002}. An endpoint that surfaces that
- * rejection would tell the caller the account exists and is active.
+ * <p>The global budget is lowered to one for this context: a verification mail spends it, so the
+ * reset request is the call that meets {@code RATE_LIMIT_002}. The per-recipient counters cannot be
+ * used for this, because they are scoped by business type — a verification mail no longer spends
+ * the reset address's allowance. An endpoint that surfaces the rejection would tell the caller the
+ * account exists and is active.
  *
  * @author AhogeK
  * @since 2026-12-14
@@ -53,7 +55,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 @BaseIntegrationTest
 @TestPropertySource(
         properties = {
-            "ctt.mail.budget.per-recipient-daily=1",
+            "ctt.mail.budget.global-daily=1",
             "ctt.mail.outbox.poll-interval-ms=999999999"
         })
 @DisplayName("Password reset under mail protection")
@@ -97,8 +99,8 @@ class PasswordResetMailProtectionIntegrationTest {
                         .build();
         userRepository.saveAndFlush(user);
 
-        // Spend the recipient's single daily slot on another business type, so the reset request
-        // reaches the budget guard rather than the RESET_PASSWORD anti-abuse window.
+        // Spend the installation's single daily slot, so the reset request reaches the budget
+        // guard rather than the RESET_PASSWORD anti-abuse window.
         mailOutboxService.enqueueVerificationEmail(
                 user.getId(), user.getDisplayName(), email, "verification-token");
 
@@ -182,7 +184,7 @@ class PasswordResetMailProtectionIntegrationTest {
                         .build();
         userRepository.saveAndFlush(user);
 
-        // Exhaust the recipient's single daily slot so the reset enqueue meets RATE_LIMIT_002.
+        // Exhaust the installation's single daily slot so the reset enqueue meets RATE_LIMIT_002.
         mailOutboxService.enqueueVerificationEmail(
                 user.getId(), user.getDisplayName(), email, "verification-token");
 

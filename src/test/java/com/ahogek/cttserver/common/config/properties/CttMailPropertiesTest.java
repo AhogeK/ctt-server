@@ -41,7 +41,8 @@ class CttMailPropertiesTest {
                             "ctt.mail.frontend.reset-password-path=/auth/reset-password",
                             "ctt.mail.frontend.change-email-path=/auth/change-email",
                             "ctt.mail.budget.global-daily=1000",
-                            "ctt.mail.budget.per-recipient-daily=20");
+                            "ctt.mail.budget.per-recipient-daily=20",
+                            "ctt.mail.budget.per-client-ip-daily=20");
 
     @Test
     @DisplayName("binds the default retry schedule because four hours fit inside 24 hours")
@@ -50,7 +51,7 @@ class CttMailPropertiesTest {
                 context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(MailBudgetProperties.class))
-                            .isEqualTo(new MailBudgetProperties(1000, 20));
+                            .isEqualTo(new MailBudgetProperties(1000, 20, 20));
                 });
     }
 
