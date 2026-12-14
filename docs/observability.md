@@ -130,7 +130,7 @@ Without that property the endpoint answers 404 even though the registry is on th
 
 ## Business metrics
 
-Six business signals are registered by the application itself. All of them live under the
+Nine business signals are registered by the application itself. All of them live under the
 `cttserver.business` prefix, so an alert can select them with one matcher, and each business
 dimension comes from an enumeration in the domain — never a user, device, session or email value,
 and never free text such as a platform string.
@@ -142,6 +142,8 @@ and never free text such as a platform string.
 | `cttserver_business_ratelimit_rejections_total` | counter | `type` (`IP`/`USER`/`EMAIL`/`GLOBAL`) | whether the limiter is the reason clients get refused; `GLOBAL` is the installation-wide ceiling, which has no dimension |
 | `cttserver_business_mail_pending` | gauge | `status` (`PENDING`/`FAILED`/`CANCELLED`) | the mail backlog: `PENDING` waits for a send, `FAILED` is scheduled for a retry, `CANCELLED` exhausted its retries and is a dead letter. `SENDING` is deliberately absent — a row flaps through it and returns to `PENDING` after the zombie reset, so it would add noise without answering a question |
 | `cttserver_business_mail_pending_oldest_seconds` | gauge | none | age in seconds of the oldest entry awaiting dispatch, using the same predicate as the poller — so the number answers "how long has mail been stuck", not "how much is waiting". `0` when the queue is empty, because nothing has waited; `NaN` only when the query itself failed, so an unreadable queue is never mistaken for an idle one |
+| `cttserver_business_mail_sent_total` | counter | none | transactional emails the outbox processor handed to SMTP and then marked `SENT`. The increment happens inside the processor's `REQUIRES_NEW` transaction, after the entity is marked `SENT` and before that transaction commits, so a commit that fails still leaves the count — read it as "SMTP handoff succeeded", not as a count of durable `SENT` rows |
+| `cttserver_business_mail_budget_rejections_total` | counter | `type` (`GLOBAL`/`RECIPIENT`) | enqueues refused because the UTC-day budget was exhausted. `GLOBAL` means the installation hit its provider-quota ceiling; `RECIPIENT` means one address hit its own daily ceiling. Both indicate abuse, quota pressure or a misconfigured limit, and neither consumes budget |
 | `cttserver_business_leaderboard_pending_recomputes` | gauge | none | whether leaderboard work is falling behind (depth of the Redis dirty set) |
 | `cttserver_business_audit_events_total` | counter | `severity` (`INFO`/`WARNING`/`CRITICAL`), `outcome` (`WRITTEN`/`DROPPED`) | audit events offered to the writer and how many were lost. `WRITTEN` is counted only after the row's own transaction commits, so it counts durable rows, and a missing severity is tagged `UNKNOWN` |
 
@@ -395,6 +397,8 @@ capacity pressure and a degraded-but-working feature are `warning`; derived data
 | `Http429RatioHigh` | `warning` | `http_server_requests_seconds_count` | 429 share > 10% for 10m | the rate limiter throttles a large share of traffic. No SLO covers throttling, so the number stays a judgement call until there is a week of real data |
 | `DbPoolUsageHigh` | `warning` | `hikaricp_connections_active` / `hikaricp_connections_max` | > 80% for 5m | the pool approaches exhaustion |
 | `MailOutboxStalled` | `warning` | `cttserver_business_mail_pending_oldest_seconds` | > 300s for 5m, or `m != m` (unreadable) | the oldest mail entry waits over five minutes, or the age query stops answering and the backlog becomes unmeasurable. Delivery SLO is p95 ≤ 60s, but a single slow retry is normal: this rule waits for a poller that stopped draining, and the SLO itself is read from the same gauge on the P2.2 dashboard |
+| `MailBudgetGlobalExhausted` | `critical` | `cttserver_business_mail_budget_rejections_total{type="GLOBAL"}` | any increase over 10m, sustained 5m | the installation-wide daily budget is spent, so every enqueue is refused until UTC midnight: verification, reset and notice mail stop for everyone. The counter only moves on a real refusal, so any increase is signal |
+| `MailBudgetRecipientExhausted` | `warning` | `cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}` | any increase over 10m, sustained 10m | one address asks for more mail than its daily ceiling allows — abuse, a retry loop or a limit set too low. It affects one recipient, so it notifies without paging and waits longer than the global rule, because a single legitimate burst is normal |
 | `LeaderboardRecomputeStalled` | `info` | `cttserver_business_leaderboard_pending_recomputes` | > 0 for 30m, or `m != m` (unreadable) | the recompute queue stops draining, or its depth cannot be read |
 | `AuditWritesLost` | `critical` | `cttserver_business_audit_events_total{outcome="DROPPED"}` | any rate over 10m, sustained 5m | rows offered to the audit writer fail to persist and are gone; a lost row cannot be reconstructed, so this pages instead of waiting |
 | `PublicEndpointDown` | `critical` | `probe_success{job="blackbox-public"}` | `== 0` for 5m | one public URL stops answering |

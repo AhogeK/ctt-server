@@ -24,8 +24,12 @@ import java.util.UUID;
  * <ul>
  *   <li>{@code findPendingJobs} — scheduler polling; relies on {@code idx_mail_outbox_dispatch}
  *       composite index {@code (status, next_retry_at, created_at)}.
- *   <li>{@code countDuplicates} — rate-guard before enqueue; intentionally counts only
- *       terminal-safe statuses to avoid false positives from in-flight {@code SENDING} records.
+ *   <li>{@code countAttempts} — anti-abuse rate guard before enqueue; counts every row in the
+ *       window regardless of status. A failed or cancelled attempt still proves the recipient was
+ *       targeted, so excluding it would let a permanently rejected address bypass the guard.
+ *   <li>{@code existsByRecipientAndBizTypeAndBizIdAndStatusInAndCreatedAtAfter} — idempotency
+ *       guard; unlike the rate guard it keeps to active statuses, because a failed attempt must not
+ *       suppress a legitimate retry.
  * </ul>
  *
  * @author AhogeK
@@ -98,55 +102,40 @@ public interface MailOutboxRepository extends JpaRepository<MailOutbox, UUID> {
     Optional<MailOutbox> findByTraceId(String traceId);
 
     /**
-     * Counts recent outbox entries for a given recipient, business type, and status set within a
-     * rolling time window.
+     * Counts recent outbox entries for a given recipient and business type in a rolling window.
      *
-     * <p>Used as a <b>rate-guard</b> before enqueueing a new email: if this count exceeds a
-     * configured threshold the caller should reject or deduplicate the request.
-     *
-     * <p>Example — prevent sending more than 3 verification emails within 10 minutes:
-     *
-     * <pre>{@code
-     * long recent = repo.countDuplicates(
-     *     recipient, "REGISTER_VERIFY",
-     *     List.of(MailOutboxStatus.PENDING, MailOutboxStatus.SENDING, MailOutboxStatus.SENT),
-     *     Instant.now().minus(10, ChronoUnit.MINUTES)
-     * );
-     * if (recent >= 3) throw new TooManyRequestsException(...);
-     * }</pre>
+     * <p>Used as the anti-abuse <b>rate guard</b> before enqueueing a new email. Every row counts,
+     * including {@code FAILED} and {@code CANCELLED}: those states describe the delivery outcome,
+     * not whether the recipient was targeted. A permanently rejected address would otherwise be
+     * able to request mail forever once its attempts reach a terminal failure state.
      *
      * @param recipient target email address
      * @param bizType business category, e.g. {@code "REGISTER_VERIFY"}
-     * @param statuses statuses to include; typically {@code [PENDING, SENDING, SENT]} to catch all
-     *     non-cancelled attempts
      * @param windowStart the start of the rolling time window (exclusive lower bound)
-     * @return count of matching entries in the window
+     * @return count of matching entries in the window, in any status
      */
     @Query(
             """
             SELECT COUNT(m) FROM MailOutbox m
             WHERE m.recipient   = :recipient
               AND m.bizType     = :bizType
-              AND m.status      IN :statuses
               AND m.createdAt   > :windowStart
             """)
-    long countDuplicates(
+    long countAttempts(
             @Param("recipient") String recipient,
             @Param("bizType") String bizType,
-            @Param("statuses") List<MailOutboxStatus> statuses,
             @Param("windowStart") Instant windowStart);
 
     /**
-     * Finds the earliest outbox entry creation time within the duplicate-count window.
+     * Finds the earliest outbox entry creation time within the anti-abuse window.
      *
-     * <p>Used alongside {@link #countDuplicates} to compute a precise {@code retryAfter} for {@code
+     * <p>Used alongside {@link #countAttempts} to compute a precise {@code retryAfter} for {@code
      * MAIL_004}: when the count exceeds the threshold the earliest entry's {@code createdAt +
      * window} is the first moment a new request may succeed, which is more precise than a fixed
      * window-aligned guess.
      *
      * @param recipient target email address
      * @param bizType business category, e.g. {@code "REGISTER_VERIFY"}
-     * @param statuses statuses to include; must match the set passed to {@link #countDuplicates}
      * @param windowStart the start of the rolling time window (exclusive lower bound)
      * @return the earliest matching {@code createdAt}, or {@link Optional#empty()} if no rows match
      *     (rare concurrency boundary where rows disappear between the count and this query)
@@ -156,13 +145,11 @@ public interface MailOutboxRepository extends JpaRepository<MailOutbox, UUID> {
             SELECT MIN(m.createdAt) FROM MailOutbox m
             WHERE m.recipient   = :recipient
               AND m.bizType     = :bizType
-              AND m.status      IN :statuses
               AND m.createdAt   > :windowStart
             """)
-    Optional<Instant> findEarliestDuplicateCreatedAt(
+    Optional<Instant> findEarliestAttemptCreatedAt(
             @Param("recipient") String recipient,
             @Param("bizType") String bizType,
-            @Param("statuses") List<MailOutboxStatus> statuses,
             @Param("windowStart") Instant windowStart);
 
     /**

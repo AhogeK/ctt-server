@@ -299,3 +299,11 @@ ctt:
       reset-password-path: /auth/reset-password
       change-email-path: /auth/change-email
 
+    budget:
+      # Installation-wide ceiling of transactional emails per UTC day; protects provider quota
+      # when every other guard is passed. 80 leaves 20% headroom under the assumed Resend free
+      # plan of 100 emails/day; paid plans raise this through MAIL_BUDGET_GLOBAL_DAILY.
+      global-daily: ${MAIL_BUDGET_GLOBAL_DAILY:80}
+      # Per-recipient ceiling per UTC day, shared by every business type.
+      per-recipient-daily: ${MAIL_BUDGET_PER_RECIPIENT_DAILY:8}
+

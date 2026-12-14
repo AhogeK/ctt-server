@@ -45,7 +45,7 @@ ctt:
   mail:
     from:
       address: ${MAIL_FROM_ADDRESS:dev@localhost}
-      name: ${MAIL_FROM_NAME:CTT Dev}
+      name: ${MAIL_FROM_NAME:Code Time Tracker (Dev)}
     outbox:
       poll-interval-ms: ${MAIL_OUTBOX_POLL_INTERVAL_MS:2000}
       batch-size: ${MAIL_OUTBOX_BATCH_SIZE:5}

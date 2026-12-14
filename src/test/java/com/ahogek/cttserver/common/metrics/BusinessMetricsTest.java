@@ -2,6 +2,7 @@ package com.ahogek.cttserver.common.metrics;
 
 import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.AuditWriteOutcome;
+import com.ahogek.cttserver.common.metrics.BusinessMetrics.MailBudgetScope;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncOperation;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncOutcome;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncPayload;
@@ -73,6 +74,30 @@ class BusinessMetricsTest {
 
         assertThat(rejectionCount("USER")).isEqualTo(1.0);
         assertThat(rejectionCount("GLOBAL")).isEqualTo(2.0);
+    }
+
+    @Test
+    @DisplayName("should count delivered mail and budget rejections by scope")
+    void shouldCountMailSignals_whenTheyOccur() {
+        metrics.recordMailSent();
+        metrics.recordMailSent();
+        metrics.recordMailBudgetRejection(MailBudgetScope.GLOBAL);
+        metrics.recordMailBudgetRejection(MailBudgetScope.RECIPIENT);
+        metrics.recordMailBudgetRejection(MailBudgetScope.RECIPIENT);
+
+        assertThat(counter(BusinessMetrics.MAIL_SENT).count()).isEqualTo(2.0);
+        assertThat(
+                        registry.get(BusinessMetrics.MAIL_BUDGET_REJECTIONS)
+                                .tag(BusinessMetrics.TAG_TYPE, "GLOBAL")
+                                .counter()
+                                .count())
+                .isEqualTo(1.0);
+        assertThat(
+                        registry.get(BusinessMetrics.MAIL_BUDGET_REJECTIONS)
+                                .tag(BusinessMetrics.TAG_TYPE, "RECIPIENT")
+                                .counter()
+                                .count())
+                .isEqualTo(2.0);
     }
 
     @Test

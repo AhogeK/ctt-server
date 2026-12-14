@@ -244,6 +244,34 @@ class MailOutboxServiceIntegrationTest {
             // Verify: No 4th record created
             assertThat(mailOutboxRepository.count()).isEqualTo(3);
         }
+
+        @Test
+        @DisplayName("should count FAILED and CANCELLED rows toward the anti-abuse window")
+        void shouldCountTerminalRows_whenAntiAbuseWindowIsFull() {
+            String email = "terminal-" + UUID.randomUUID() + "@domain.com";
+            for (int i = 0; i < 3; i++) {
+                mailOutboxService.enqueueVerificationEmail(
+                        createUser(), TEST_USERNAME, email, TEST_TOKEN + i);
+            }
+
+            List<MailOutbox> rows = mailOutboxRepository.findAll();
+            rows.get(0).setStatus(MailOutboxStatus.FAILED);
+            rows.get(1).setStatus(MailOutboxStatus.CANCELLED);
+            rows.get(2).setStatus(MailOutboxStatus.CANCELLED);
+            mailOutboxRepository.saveAllAndFlush(rows);
+
+            assertThatThrownBy(
+                            () ->
+                                    mailOutboxService.enqueueVerificationEmail(
+                                            createUser(),
+                                            TEST_USERNAME,
+                                            email,
+                                            TEST_TOKEN + "_4th"))
+                    .isInstanceOf(TooManyRequestsException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MAIL_004);
+
+            assertThat(mailOutboxRepository.count()).isEqualTo(3);
+        }
     }
 
     @Nested

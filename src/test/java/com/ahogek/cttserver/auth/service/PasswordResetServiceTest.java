@@ -11,6 +11,7 @@ import com.ahogek.cttserver.auth.repository.PasswordResetTokenRepository;
 import com.ahogek.cttserver.auth.repository.RefreshTokenRepository;
 import com.ahogek.cttserver.common.exception.ConflictException;
 import com.ahogek.cttserver.common.exception.ErrorCode;
+import com.ahogek.cttserver.common.exception.TooManyRequestsException;
 import com.ahogek.cttserver.common.exception.UnauthorizedException;
 import com.ahogek.cttserver.common.response.EmptyResponse;
 import com.ahogek.cttserver.common.utils.TokenUtils;
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -46,6 +49,9 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class PasswordResetServiceTest {
+
+    private static final String GENERIC_RESET_MESSAGE =
+            "If your email address exists in our database, you will receive a password recovery link at your email address in a few minutes.";
 
     @Mock private UserRepository userRepository;
     @Mock private PasswordResetTokenRepository tokenRepository;
@@ -143,6 +149,8 @@ class PasswordResetServiceTest {
                             AuditAction.PASSWORD_RESET_REQUESTED,
                             ResourceType.USER,
                             userId.toString());
+
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
         }
 
         @Test
@@ -172,6 +180,7 @@ class PasswordResetServiceTest {
 
             assertThat(response.success()).isTrue();
             assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
         }
 
         @Test
@@ -205,6 +214,50 @@ class PasswordResetServiceTest {
 
             assertThat(response.success()).isTrue();
             assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
+        }
+
+        @ParameterizedTest
+        @EnumSource(
+                value = ErrorCode.class,
+                names = {"RATE_LIMIT_002", "MAIL_004"})
+        @DisplayName("should return generic success when mail protection rejects the enqueue")
+        void shouldReturnGenericSuccess_whenMailProtectionRejectsEnqueue(ErrorCode errorCode) {
+            UUID userId = UUID.randomUUID();
+            String email = "user@example.com";
+            String displayName = "Test User";
+            String ip = "192.168.1.1";
+            String userAgent = "Mozilla/5.0";
+
+            User user = createActiveUser(userId, email, displayName);
+
+            when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
+            when(mailOutboxService.enqueuePasswordResetEmail(
+                            eq(userId), eq(displayName), eq(email), any(String.class)))
+                    .thenThrow(
+                            new TooManyRequestsException(
+                                    errorCode, null, Instant.now().plusSeconds(60)));
+
+            EmptyResponse response = service.requestReset(email, ip, userAgent);
+
+            assertThat(response.success()).isTrue();
+            assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message())
+                    .isEqualTo(GENERIC_RESET_MESSAGE)
+                    .doesNotContain(errorCode.name())
+                    .doesNotContain(errorCode.message());
+
+            ArgumentCaptor<PasswordResetToken> tokenCaptor =
+                    ArgumentCaptor.forClass(PasswordResetToken.class);
+            verify(tokenRepository).save(tokenCaptor.capture());
+            assertThat(tokenCaptor.getValue().getUserId()).isEqualTo(userId);
+
+            verify(auditLogService)
+                    .logSuccess(
+                            userId,
+                            AuditAction.PASSWORD_RESET_REQUESTED,
+                            ResourceType.USER,
+                            userId.toString());
         }
 
         @Test
@@ -245,6 +298,7 @@ class PasswordResetServiceTest {
 
             assertThat(response.success()).isTrue();
             assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
         }
 
         @Test
@@ -282,11 +336,12 @@ class PasswordResetServiceTest {
             assertThat(expiresAt).isBetween(expectedMin, expectedMax);
             assertThat(response.success()).isTrue();
             assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
         }
 
         @Test
-        @DisplayName("should return idempotentSkip=true when mail outbox deduplicates request")
-        void shouldReturnIdempotentSkipWhenMailOutboxDeduplicates() {
+        @DisplayName("should hide an idempotent mail skip behind the generic response")
+        void shouldHideIdempotentSkipBehindGenericResponse() {
             UUID userId = UUID.randomUUID();
             String email = "user@example.com";
             String displayName = "Test User";
@@ -305,7 +360,8 @@ class PasswordResetServiceTest {
             EmptyResponse response = service.requestReset(email, ip, userAgent);
 
             assertThat(response.success()).isTrue();
-            assertThat(response.idempotentSkip()).isTrue();
+            assertThat(response.idempotentSkip()).isFalse();
+            assertThat(response.message()).isEqualTo(GENERIC_RESET_MESSAGE);
 
             verify(auditLogService)
                     .logSuccess(

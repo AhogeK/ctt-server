@@ -215,15 +215,12 @@ class MailOutboxRepositoryTest {
     }
 
     @Nested
-    @DisplayName("countDuplicates")
-    class CountDuplicates {
-
-        private static final List<MailOutboxStatus> ACTIVE_STATUSES =
-                List.of(MailOutboxStatus.PENDING, MailOutboxStatus.SENDING, MailOutboxStatus.SENT);
+    @DisplayName("countAttempts")
+    class CountAttempts {
 
         @Test
-        @DisplayName("counts matching records within window for recipient + bizType + statuses")
-        void countsMatchingRecordsWithinWindow() {
+        @DisplayName("counts every status, including failed and cancelled deliveries")
+        void countsEveryStatusWithinWindow() {
             Instant windowStart = Instant.now().minusSeconds(600);
 
             persist(
@@ -235,22 +232,24 @@ class MailOutboxRepositoryTest {
                             .recipient("user@x.com")
                             .bizType("REGISTER_VERIFY"));
             persist(MailOutboxFixtures.sent().recipient("user@x.com").bizType("REGISTER_VERIFY"));
+            persist(
+                    MailOutboxFixtures.retryableFailed()
+                            .recipient("user@x.com")
+                            .bizType("REGISTER_VERIFY"));
+            persist(
+                    MailOutboxFixtures.cancelled()
+                            .recipient("user@x.com")
+                            .bizType("REGISTER_VERIFY"));
 
             persist(
                     MailOutboxFixtures.pending()
                             .recipient("other@x.com")
                             .bizType("REGISTER_VERIFY"));
             persist(MailOutboxFixtures.pending().recipient("user@x.com").bizType("RESET_PASSWORD"));
-            persist(
-                    MailOutboxFixtures.cancelled()
-                            .recipient("user@x.com")
-                            .bizType("REGISTER_VERIFY"));
 
-            long count =
-                    repository.countDuplicates(
-                            "user@x.com", "REGISTER_VERIFY", ACTIVE_STATUSES, windowStart);
+            long count = repository.countAttempts("user@x.com", "REGISTER_VERIFY", windowStart);
 
-            assertThat(count).isEqualTo(3);
+            assertThat(count).isEqualTo(5);
         }
 
         @Test
@@ -264,8 +263,7 @@ class MailOutboxRepositoryTest {
                             .bizType("REGISTER_VERIFY"));
 
             long count =
-                    repository.countDuplicates(
-                            "user@x.com", "REGISTER_VERIFY", ACTIVE_STATUSES, futureWindowStart);
+                    repository.countAttempts("user@x.com", "REGISTER_VERIFY", futureWindowStart);
 
             assertThat(count).isZero();
         }
@@ -275,27 +273,7 @@ class MailOutboxRepositoryTest {
         void returnsZeroWhenNoMatches() {
             Instant windowStart = Instant.now().minusSeconds(600);
 
-            long count =
-                    repository.countDuplicates(
-                            "nobody@x.com", "REGISTER_VERIFY", ACTIVE_STATUSES, windowStart);
-
-            assertThat(count).isZero();
-        }
-
-        @Test
-        @DisplayName("returns zero when statuses list is empty")
-        void returnsZeroForEmptyStatusList() {
-            persist(
-                    MailOutboxFixtures.pending()
-                            .recipient("user@x.com")
-                            .bizType("REGISTER_VERIFY"));
-
-            long count =
-                    repository.countDuplicates(
-                            "user@x.com",
-                            "REGISTER_VERIFY",
-                            List.of(),
-                            Instant.now().minusSeconds(600));
+            long count = repository.countAttempts("nobody@x.com", "REGISTER_VERIFY", windowStart);
 
             assertThat(count).isZero();
         }

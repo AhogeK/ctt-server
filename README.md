@@ -28,12 +28,12 @@
 - **Operable from the first run.** Health probes and Prometheus metrics are served by a loopback-only
   management server, and the business counters — sync, rate limits, mail backlog, leaderboard backlog and
   audit — carry a bounded label set, so a dashboard or an alert cannot be broken by user data.
-  Twelve symptom-based rules ship with the stack — request latency, 5xx and 429 ratios, connection-pool
-  saturation, the age of the oldest undelivered mail, stale leaderboards, dropped audit rows, public
-  endpoint and tunnel reachability, certificate expiry, disk, and a page that never reached Telegram —
-  graded by blast radius and routed by severity: `critical` pages the operator through Alertmanager's own
-  Telegram integration, with the bot credentials mounted as files, `warning` notifies with a longer
-  repeat interval, and `info` stays on the dashboards.
+  Nineteen symptom-based rules ship with the stack — request latency, 5xx and 429 ratios, connection-pool
+  saturation, the age of the oldest undelivered mail, exhausted daily mail budgets, stale leaderboards,
+  dropped audit rows, public endpoint and tunnel reachability, certificate expiry, disk, a page that never
+  reached Telegram, and failed or stale backups — graded by blast radius and routed by severity:
+  `critical` pages the operator through Alertmanager's own Telegram integration, with the bot credentials
+  mounted as files, `warning` notifies with a longer repeat interval, and `info` stays on the dashboards.
   Three dashboards ship as code with the same stack — requests and sync, background work, and edge and
   hosts — each drawing the value the deployment promises as a contract line on the chart, and the rule
   threshold beside it where the rule deliberately waits longer.
