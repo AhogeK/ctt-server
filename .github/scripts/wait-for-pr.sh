@@ -13,6 +13,7 @@ set -euo pipefail
 pr=${1:?usage: wait-for-pr.sh <pr-number> [deadline-seconds]}
 deadline=${2:-900}
 interval=${WAIT_INTERVAL_SECONDS:-20}
+no_check_grace=${WAIT_NO_CHECK_GRACE_SECONDS:-60}
 start=$(date +%s)
 
 remaining() {
@@ -22,7 +23,8 @@ remaining() {
 }
 
 while :; do
-  rollup=$(gh pr view "$pr" --json statusCheckRollup)
+  rollup=$(gh pr view "$pr" --json statusCheckRollup,mergeStateStatus)
+  check_count=$(jq '.statusCheckRollup | length' <<<"$rollup")
   states=$(jq -r '[.statusCheckRollup[]? | "\(.name)=\(.status // "?")/\(.conclusion // "?")"] | join(",")' <<<"$rollup")
   bad=$(jq '[.statusCheckRollup[]?
       | select(.conclusion == "FAILURE" or .conclusion == "ERROR"
@@ -33,6 +35,20 @@ while :; do
           or (.conclusion != "SUCCESS" and .conclusion != "SKIPPED" and .conclusion != "NEUTRAL"))] | length' <<<"$rollup")
 
   printf 'PR %s checks: %s\n' "$pr" "$states"
+
+  if [ "$check_count" -eq 0 ]; then
+    elapsed=$(($(date +%s) - start))
+    if [ "$elapsed" -lt "$no_check_grace" ]; then
+      sleep "$interval"
+      continue
+    fi
+    if [ "$(jq -r '.mergeStateStatus // ""' <<<"$rollup")" = CLEAN ]; then
+      echo "VERDICT: green (no checks reported after ${no_check_grace}s; merge state CLEAN)"
+      exit 0
+    fi
+    echo "VERDICT: RED (no checks reported after ${no_check_grace}s; merge state is not CLEAN)"
+    exit 3
+  fi
 
   if [ "$bad" -gt 0 ]; then
     echo "VERDICT: RED ($bad failed check(s))"
