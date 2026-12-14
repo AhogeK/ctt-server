@@ -26,6 +26,34 @@ is stored in this repository.
    display name. Production SMTP settings are fixed in `application-prod.yaml`; the password is
    read from `RESEND_API_KEY`, which must come from the deployment secret store.
 
+## Daily send budget
+
+Every mail-triggering path (registration verification, password reset, email change, passkey
+security notice) passes through the same budget check when its message is enqueued, before any
+SMTP work happens; retries of an already-enqueued row do not consume budget again. Two counters are
+shared by all users and all mail types, each per UTC day and reset at the next UTC midnight:
+
+- installation-wide ceiling (`ctt.mail.budget.global-daily`, `MAIL_BUDGET_GLOBAL_DAILY`, default
+  `80`): leaves 20% headroom under an assumed Resend free plan of 100 emails/day, and paid plans
+  raise it through the environment variable;
+- per-recipient ceiling (`ctt.mail.budget.per-recipient-daily`, `MAIL_BUDGET_PER_RECIPIENT_DAILY`,
+  default `8`): hashed from the normalized recipient address and shared across business types.
+
+Exhausting either counter rejects the request with HTTP `429` and error code `RATE_LIMIT_002`
+(`Daily quota exceeded`); the `Retry-After` header carries delta-seconds to the next UTC midnight
+and the body carries the same instant as `retryAfter`. The rejection increments
+`cttserver.business.mail.budget.rejections` with a `type` tag of `GLOBAL` or `RECIPIENT`, while the
+response stays identical for both so a caller cannot learn which counter tripped. Both counters are
+incremented in one atomic Redis script, so concurrent enqueues cannot overshoot a limit, and Redis
+expires them at the next UTC midnight without a scheduled reset job.
+
+The password-reset request endpoints are an intentional exception: `RATE_LIMIT_002` from either
+budget, `MAIL_004` from the recipient anti-abuse window, and an idempotent mail skip are all
+absorbed and answered with the same generic `200` success body every other reset outcome returns.
+A `429` (or an `idempotentSkip=true` flag) would confirm to an unauthenticated caller that the
+address belongs to an active account and was rate-limited rather than unknown. Registration
+verification, email change and passkey notices keep the `429 RATE_LIMIT_002` contract.
+
 ## Failure taxonomy
 
 | Provider result | Outbox outcome | Retry | Structured log fields |

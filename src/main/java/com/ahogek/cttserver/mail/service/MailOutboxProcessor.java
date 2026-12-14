@@ -5,6 +5,7 @@ import com.ahogek.cttserver.audit.enums.ResourceType;
 import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.audit.service.AuditLogService;
 import com.ahogek.cttserver.common.logging.LogRecord;
+import com.ahogek.cttserver.common.metrics.BusinessMetrics;
 import com.ahogek.cttserver.common.utils.DesensitizeUtils;
 import com.ahogek.cttserver.mail.dispatch.ExponentialBackoffRetryStrategy;
 import com.ahogek.cttserver.mail.dispatch.MailDeliveryFailure;
@@ -58,16 +59,19 @@ public class MailOutboxProcessor {
     private final MailDispatcher mailDispatcher;
     private final AuditLogService auditLogService;
     private final ExponentialBackoffRetryStrategy retryStrategy;
+    private final BusinessMetrics metrics;
 
     public MailOutboxProcessor(
             MailOutboxRepository outboxRepository,
             MailDispatcher mailDispatcher,
             AuditLogService auditLogService,
-            ExponentialBackoffRetryStrategy retryStrategy) {
+            ExponentialBackoffRetryStrategy retryStrategy,
+            BusinessMetrics metrics) {
         this.outboxRepository = outboxRepository;
         this.mailDispatcher = mailDispatcher;
         this.auditLogService = auditLogService;
         this.retryStrategy = retryStrategy;
+        this.metrics = metrics;
     }
 
     /**
@@ -117,7 +121,7 @@ public class MailOutboxProcessor {
                     messageId,
                     DesensitizeUtils.maskEmail(managedOutbox.getRecipient()));
 
-            // Publish audit event
+            metrics.recordMailSent();
             publishMailSentAudit(managedOutbox);
 
         } catch (OptimisticLockingFailureException _) {

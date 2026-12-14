@@ -1,6 +1,7 @@
 package com.ahogek.cttserver.mail.config;
 
 import com.ahogek.cttserver.common.config.properties.CttMailProperties;
+import com.ahogek.cttserver.common.config.properties.MailBudgetProperties;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -23,7 +24,7 @@ import java.nio.charset.StandardCharsets;
  * @since 2026-03-19
  */
 @Configuration
-@EnableConfigurationProperties(CttMailProperties.class)
+@EnableConfigurationProperties({CttMailProperties.class, MailBudgetProperties.class})
 public class MailTemplateConfig {
 
     /**

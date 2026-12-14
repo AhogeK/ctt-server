@@ -312,6 +312,60 @@ tests:
               summary: Fewer than four verified offsite dumps are retained
               description: The access host holds fewer than four verified copies. Confirm the receiver completed a verified publish before any cleanup ran; see docs/observability.md#alerting.
 
+  # One global budget rejection means every user's verification and reset mail
+  # is blocked until UTC midnight: critical, once the 5m `for` has elapsed.
+  - interval: 1m
+    input_series:
+      - series: cttserver_business_mail_budget_rejections_total{type="GLOBAL"}
+        values: 0+1x12
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MailBudgetGlobalExhausted
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: MailBudgetGlobalExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Installation-wide daily mail budget exhausted
+              description: Sends are being refused because the installation-wide daily mail budget is spent; nobody receives verification or password-reset mail until UTC midnight or the quota is raised. See docs/observability.md#alerting.
+
+  # A budget that refuses nothing must stay quiet: the counter is absent from
+  # the scrape until the first rejection, and a flat zero is not a rejection.
+  - interval: 1m
+    input_series:
+      - series: cttserver_business_mail_budget_rejections_total{type="GLOBAL"}
+        values: 0+0x12
+      - series: cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}
+        values: 0+0x12
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MailBudgetGlobalExhausted
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MailBudgetRecipientExhausted
+        exp_alerts: []
+
+  # A recipient ceiling is a warning and waits ten minutes; the labels are
+  # exact, so the `type` dimension must not ride into the alert.
+  - interval: 1m
+    input_series:
+      - series: cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}
+        values: 0+1x12
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MailBudgetRecipientExhausted
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MailBudgetRecipientExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Per-recipient daily mail budget exhausted
+              description: At least one address is asking for more mail than its daily budget allows — abuse, a retry loop or a misconfigured limit. The address is not in the metric; read the budget rejection log lines. See docs/observability.md#alerting.
+
   # Zero is the bootstrap state before the first verified publish, not a
   # retention regression; the `> 0` guard must keep the rule quiet.
   - interval: 1m

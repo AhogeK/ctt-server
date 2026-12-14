@@ -192,9 +192,74 @@ public class EmailChangeController {
                                                               "timestamp": "2026-07-03T10:00:00Z"
                                                             }
                                                             """)
+                                        })),
+                @ApiResponse(
+                        responseCode = "429",
+                        description =
+                                "Rate limited or mail quota exhausted - RATE_LIMIT_001 when more"
+                                        + " than five requests are made per hour for this user,"
+                                        + " raised by either the per-user bucket or the"
+                                        + " installation-wide GlobalRequestGuard; RATE_LIMIT_002"
+                                        + " when the installation or recipient daily mail budget"
+                                        + " is exhausted; MAIL_004 when the target address is"
+                                        + " inside the CHANGE_EMAIL anti-abuse window",
+                        content =
+                                @Content(
+                                        schema = @Schema(implementation = ErrorResponse.class),
+                                        examples = {
+                                            @ExampleObject(
+                                                    name = "rateLimited",
+                                                    summary =
+                                                            "Per-user bucket or global request"
+                                                                    + " ceiling exceeded",
+                                                    value =
+                                                            """
+                                                            {
+                                                              "code": "RATE_LIMIT_001",
+                                                              "message": "Too many requests, please try again later.",
+                                                              "details": [],
+                                                              "traceId": "abc-123",
+                                                              "httpStatus": 429,
+                                                              "timestamp": "2026-07-03T10:00:00Z",
+                                                              "retryAfter": "2026-07-03T10:30:00Z"
+                                                            }
+                                                            """),
+                                            @ExampleObject(
+                                                    name = "dailyQuotaExceeded",
+                                                    summary = "Daily mail budget exhausted",
+                                                    value =
+                                                            """
+                                                            {
+                                                              "code": "RATE_LIMIT_002",
+                                                              "message": "Daily quota exceeded",
+                                                              "details": [],
+                                                              "traceId": "abc-123",
+                                                              "httpStatus": 429,
+                                                              "timestamp": "2026-07-03T10:00:00Z",
+                                                              "retryAfter": "2026-07-04T00:00:00Z"
+                                                            }
+                                                            """),
+                                            @ExampleObject(
+                                                    name = "mailCooldown",
+                                                    summary =
+                                                            "Target address inside the 10-minute"
+                                                                    + " CHANGE_EMAIL anti-abuse window",
+                                                    value =
+                                                            """
+                                                            {
+                                                              "code": "MAIL_004",
+                                                              "message": "Email rate limit exceeded",
+                                                              "details": [],
+                                                              "traceId": "abc-123",
+                                                              "httpStatus": 429,
+                                                              "timestamp": "2026-07-03T10:00:00Z",
+                                                              "retryAfter": "2026-07-03T10:07:30Z"
+                                                            }
+                                                            """)
                                         }))
             })
     @SecurityRequirement(name = "bearerAuth")
+    @RateLimit(type = RateLimitType.USER, limit = 5, windowSeconds = 3600)
     @PostMapping("/change-request")
     public ResponseEntity<RestApiResponse<EmptyResponse>> requestEmailChange(
             @Valid @RequestBody EmailChangeRequest request, HttpServletRequest httpRequest) {

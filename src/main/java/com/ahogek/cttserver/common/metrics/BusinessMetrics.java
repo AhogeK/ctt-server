@@ -56,6 +56,12 @@ public class BusinessMetrics {
     /** Outbox entries waiting for delivery, tagged by status. */
     public static final String MAIL_PENDING = "cttserver.business.mail.pending";
 
+    /** Transactional emails delivered successfully. */
+    public static final String MAIL_SENT = "cttserver.business.mail.sent";
+
+    /** Mail enqueues refused by the daily budget, tagged by the exhausted scope. */
+    public static final String MAIL_BUDGET_REJECTIONS = "cttserver.business.mail.budget.rejections";
+
     /** Seconds since the oldest outbox entry awaiting dispatch was created; 0 when none waits. */
     public static final String MAIL_PENDING_OLDEST_SECONDS =
             "cttserver.business.mail.pending.oldest.seconds";
@@ -109,6 +115,14 @@ public class BusinessMetrics {
         EMPTY,
         /** The operation failed before its payload could be known. */
         UNKNOWN
+    }
+
+    /** Which daily budget dimension refused the send. */
+    public enum MailBudgetScope {
+        /** The installation-wide daily budget is exhausted. */
+        GLOBAL,
+        /** The recipient's daily budget is exhausted. */
+        RECIPIENT
     }
 
     /** Whether an audit event reached the database. */
@@ -183,6 +197,27 @@ public class BusinessMetrics {
         Counter.builder(RATE_LIMIT_REJECTIONS)
                 .description("Requests refused by the rate limiter")
                 .tag(TAG_TYPE, scope)
+                .register(meterRegistry)
+                .increment();
+    }
+
+    /** Records one transactional email delivered by the outbox processor. */
+    public void recordMailSent() {
+        Counter.builder(MAIL_SENT)
+                .description("Transactional emails delivered successfully")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    /**
+     * Records one enqueue refused by the daily mail budget.
+     *
+     * @param scope the budget dimension that refused the send
+     */
+    public void recordMailBudgetRejection(MailBudgetScope scope) {
+        Counter.builder(MAIL_BUDGET_REJECTIONS)
+                .description("Mail enqueues refused by the daily budget")
+                .tag(TAG_TYPE, scope.name())
                 .register(meterRegistry)
                 .increment();
     }
