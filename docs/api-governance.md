@@ -175,8 +175,21 @@ All endpoints protected by `@RateLimit` return HTTP 429 with the following retry
 |----------------|-------------------------------------------------------------------|
 | HTTP Status    | 429 Too Many Requests                                             |
 | HTTP Header    | `Retry-After: <seconds>` — remaining seconds until window reset (RFC 7231) |
-| Error Code     | `RATE_LIMIT_001` (or `MAIL_004` for the mail duplicate-guard)     |
+| Error Code     | `RATE_LIMIT_001` for a dimension bucket or the global ceiling; `MAIL_004` for a recipient inside the mail anti-abuse window; `RATE_LIMIT_002` for an exhausted daily mail budget |
 | Response Field | `retryAfter` — ISO-8601 absolute timestamp of the window reset    |
+| Daily budget   | `RATE_LIMIT_002` (`Daily quota exceeded`) when the installation-wide or per-recipient UTC-day mail budget is spent; `Retry-After` counts to the next UTC midnight |
+
+`RATE_LIMIT_001` is also what `GlobalRequestGuard` raises when the installation-wide requests-per-second
+ceiling is hit, so the same code can arrive from the dimension bucket or from that ceiling.
+
+**Password reset is a deliberate exception to this contract.** `POST /auth/password-reset/request`
+and `POST /auth/forgot-password` absorb an exhausted daily budget (`RATE_LIMIT_002`), a recipient
+inside the mail anti-abuse window (`MAIL_004`) and an idempotent mail skip, and always answer `200`
+with the same generic body (`success=true`, `idempotentSkip=false`, a fixed
+"if your email address exists…" message). Surfacing `429` or `idempotentSkip=true` there would tell
+an unauthenticated caller that the address belongs to an active account and that its mail was
+suppressed. Every other mail-triggering endpoint returns `429` with `RATE_LIMIT_002` when the budget
+is exhausted.
 
 Counting is **per endpoint**: the Redis key combines the identity facet (`user:<id>`, `ip:<addr>`,
 …) with the endpoint (`ControllerName.methodName`). Two endpoints with the same numeric limit never
@@ -283,7 +296,7 @@ The project uses two complementary idempotency mechanisms at different layers:
 |-------------------|------------------------------------------------------------------------|
 | Layer             | Service (DB query-based)                                               |
 | Mechanism         | `MailOutboxService.isIdempotentSkip()` checks DB for recent records    |
-| Duplicate Request | Returns `EmptyResponse.ok(true)` with `idempotentSkip=true` → HTTP 200 |
+| Duplicate Request | Returns `EmptyResponse.ok(true)` with `idempotentSkip=true` → HTTP 200, except the password-reset request endpoints, which return the generic reset body with `idempotentSkip=false` |
 | Response Body     | `RestApiResponse<EmptyResponse>` (success response)                    |
 | Use Case          | Prevent email bombing from repeated user clicks                        |
 | Key Scope         | Business-level (user + business type + recipient)                      |
@@ -294,7 +307,7 @@ The project uses two complementary idempotency mechanisms at different layers:
 
 | Scenario                    | `@Idempotent` Response          | Business-Layer Idempotent Skip Response |
 |-----------------------------|---------------------------------|-----------------------------------------|
-| Duplicate within window     | 409 Conflict + error message    | 200 OK + `idempotentSkip=true`          |
+| Duplicate within window     | 409 Conflict + error message    | 200 OK + `idempotentSkip=true` (password reset always reports `false`) |
 | User Experience             | Error shown to user             | Silent success, no error                |
 | Frontend Handling           | Error toast/alert               | Normal success flow                     |
 
@@ -303,7 +316,8 @@ The project uses two complementary idempotency mechanisms at different layers:
 | Endpoint Type                | Recommended Strategy      | Rationale                                 |
 |------------------------------|---------------------------|-------------------------------------------|
 | Sync push, API key creation  | `@Idempotent` annotation  | Prevent concurrent race conditions        |
-| Email resend, password reset | Business-layer idempotent | Better UX, prevent email bombing silently |
+| Email resend                 | Business-layer idempotent | Better UX, prevent email bombing silently |
+| Password reset               | Business-layer idempotent | Silently deduplicated, but the response must stay generic to preserve anti-enumeration |
 | Payment, order creation      | `@Idempotent` annotation  | Explicit error for duplicate transactions |
 
 ## Example: Applying Governance

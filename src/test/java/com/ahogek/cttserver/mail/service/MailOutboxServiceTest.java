@@ -31,7 +31,6 @@ import org.slf4j.MDC;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -59,6 +59,7 @@ class MailOutboxServiceTest {
     @Mock private MailOutboxRepository repository;
     @Mock private MailTemplateRenderer renderer;
     @Mock private AuditLogService auditLog;
+    @Mock private MailBudgetService budgetService;
 
     @Captor private ArgumentCaptor<MailOutbox> outboxCaptor;
     @Captor private ArgumentCaptor<AuditDetails> auditDetailsCaptor;
@@ -78,7 +79,7 @@ class MailOutboxServiceTest {
                                 RESET_PASSWORD_PATH,
                                 "/auth/change-email"));
 
-        service = new MailOutboxService(repository, renderer, properties, auditLog);
+        service = new MailOutboxService(repository, renderer, properties, auditLog, budgetService);
 
         // Mock repository.save() to set ID on entity to support MAIL_ENQUEUED audit event
         when(repository.save(any(MailOutbox.class)))
@@ -110,8 +111,7 @@ class MailOutboxServiceTest {
             String email = "test@example.com";
             String token = "verification-token-123";
 
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html>verification</html>");
             when(renderer.renderText(any())).thenReturn("verification text");
 
@@ -144,8 +144,7 @@ class MailOutboxServiceTest {
         @DisplayName("should build correct verification link")
         void shouldBuildCorrectVerificationLink() {
             // Given
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -170,10 +169,8 @@ class MailOutboxServiceTest {
         @DisplayName("should throw TooManyRequestsException when rate limit exceeded")
         void shouldThrowException_whenRateLimitExceeded() {
             Instant earliest = Instant.now().minusSeconds(30);
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(3L);
-            when(repository.findEarliestDuplicateCreatedAt(
-                            anyString(), anyString(), anyList(), any()))
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(3L);
+            when(repository.findEarliestAttemptCreatedAt(anyString(), anyString(), any()))
                     .thenReturn(Optional.of(earliest));
 
             var thrown =
@@ -198,10 +195,8 @@ class MailOutboxServiceTest {
         @DisplayName(
                 "should throw TooManyRequestsException with null retryAfter when earliest missing")
         void shouldThrowExceptionWithNullRetryAfter_whenEarliestMissing() {
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(3L);
-            when(repository.findEarliestDuplicateCreatedAt(
-                            anyString(), anyString(), anyList(), any()))
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(3L);
+            when(repository.findEarliestAttemptCreatedAt(anyString(), anyString(), any()))
                     .thenReturn(Optional.empty());
 
             assertThatThrownBy(
@@ -223,8 +218,7 @@ class MailOutboxServiceTest {
         void shouldCheckRateLimit_withCorrectParameters() {
             // Given
             String email = "test@example.com";
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -236,16 +230,66 @@ class MailOutboxServiceTest {
             assertThat(response.success()).isTrue();
             assertThat(response.idempotentSkip()).isNull();
 
-            verify(repository)
-                    .countDuplicates(
-                            eq(email),
-                            eq("REGISTER_VERIFY"),
-                            eq(
-                                    List.of(
-                                            MailOutboxStatus.PENDING,
-                                            MailOutboxStatus.SENDING,
-                                            MailOutboxStatus.SENT)),
-                            any());
+            verify(repository).countAttempts(eq(email), eq("REGISTER_VERIFY"), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("daily budget")
+    class DailyBudgetTests {
+
+        @Test
+        @DisplayName("should reserve budget after the anti-abuse window accepts the request")
+        void shouldReserveBudget_whenAntiAbuseWindowAllows() {
+            String email = "test@example.com";
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
+            when(renderer.renderHtml(any())).thenReturn("<html></html>");
+            when(renderer.renderText(any())).thenReturn("text");
+
+            service.enqueueVerificationEmail(UUID.randomUUID(), "user", email, "token");
+
+            verify(budgetService).enforceDailyBudget(email);
+        }
+
+        @Test
+        @DisplayName("should not consume budget when the anti-abuse window rejects")
+        void shouldNotReserveBudget_whenAntiAbuseWindowRejects() {
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(3L);
+            when(repository.findEarliestAttemptCreatedAt(anyString(), anyString(), any()))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(
+                            () ->
+                                    service.enqueueVerificationEmail(
+                                            UUID.randomUUID(), "user", "test@example.com", "token"))
+                    .isInstanceOf(TooManyRequestsException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MAIL_004);
+
+            verify(budgetService, never()).enforceDailyBudget(anyString());
+        }
+
+        @Test
+        @DisplayName("should reject without rendering when the daily budget is exhausted")
+        void shouldThrowRateLimit002_whenBudgetIsExhausted() {
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
+            doThrow(
+                            new TooManyRequestsException(
+                                    ErrorCode.RATE_LIMIT_002,
+                                    null,
+                                    Instant.now().plusSeconds(3600)))
+                    .when(budgetService)
+                    .enforceDailyBudget(anyString());
+
+            assertThatThrownBy(
+                            () ->
+                                    service.enqueueVerificationEmail(
+                                            UUID.randomUUID(), "user", "test@example.com", "token"))
+                    .isInstanceOf(TooManyRequestsException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RATE_LIMIT_002);
+
+            verify(renderer, never()).renderHtml(any());
+            verify(renderer, never()).renderText(any());
+            verify(repository, never()).save(any());
         }
     }
 
@@ -262,8 +306,7 @@ class MailOutboxServiceTest {
             String email = "test@example.com";
             String token = "reset-token-456";
 
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html>reset</html>");
             when(renderer.renderText(any())).thenReturn("reset text");
 
@@ -296,8 +339,7 @@ class MailOutboxServiceTest {
         @DisplayName("should build correct password reset link")
         void shouldBuildCorrectPasswordResetLink() {
             // Given
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -336,7 +378,7 @@ class MailOutboxServiceTest {
             assertThat(response.idempotentSkip()).isTrue();
 
             verify(repository, never()).save(any());
-            verify(repository, never()).countDuplicates(anyString(), anyString(), anyList(), any());
+            verify(repository, never()).countAttempts(anyString(), anyString(), any());
             verify(auditLog)
                     .log(
                             eq(userId),
@@ -371,7 +413,7 @@ class MailOutboxServiceTest {
             assertThat(response.idempotentSkip()).isTrue();
 
             verify(repository, never()).save(any());
-            verify(repository, never()).countDuplicates(anyString(), anyString(), anyList(), any());
+            verify(repository, never()).countAttempts(anyString(), anyString(), any());
             verify(auditLog)
                     .log(
                             eq(userId),
@@ -427,7 +469,7 @@ class MailOutboxServiceTest {
 
             // Then - idempotent skip should win, rate limit never checked
             assertThat(response.idempotentSkip()).isTrue();
-            verify(repository, never()).countDuplicates(anyString(), anyString(), anyList(), any());
+            verify(repository, never()).countAttempts(anyString(), anyString(), any());
             verify(repository, never()).save(any());
         }
 
@@ -501,8 +543,7 @@ class MailOutboxServiceTest {
             // Given
             UUID userId = UUID.randomUUID();
             String email = "test@example.com";
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any()))
                     .thenThrow(new RuntimeException("Text rendering failed"));
@@ -527,8 +568,7 @@ class MailOutboxServiceTest {
             // Given
             UUID userId = UUID.randomUUID();
             String email = "test@example.com";
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -552,8 +592,7 @@ class MailOutboxServiceTest {
             // Given
             UUID userId = UUID.randomUUID();
             String email = "test@example.com";
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -577,8 +616,7 @@ class MailOutboxServiceTest {
             // Given
             UUID userId = UUID.randomUUID();
             String email = "test@example.com";
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
 
@@ -657,12 +695,12 @@ class MailOutboxServiceTest {
                                     CUSTOM_VERIFY_PATH,
                                     CUSTOM_RESET_PATH,
                                     "/auth/change-email"));
-            return new MailOutboxService(repository, renderer, customProperties, auditLog);
+            return new MailOutboxService(
+                    repository, renderer, customProperties, auditLog, budgetService);
         }
 
         private void setupCommonMocks() {
-            when(repository.countDuplicates(anyString(), anyString(), anyList(), any()))
-                    .thenReturn(0L);
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
             when(renderer.renderHtml(any())).thenReturn("<html></html>");
             when(renderer.renderText(any())).thenReturn("text");
         }

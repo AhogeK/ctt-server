@@ -1,6 +1,7 @@
 package com.ahogek.cttserver.common.config.properties;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
@@ -93,5 +94,32 @@ public record CttMailProperties(
             @DecimalMin("1.0") double multiplier,
             @Positive int maxDelaySeconds,
             @Min(1) int maxAttempts,
-            @DecimalMin("0.0") @DecimalMax("1.0") double jitterFactor) {}
+            @DecimalMin("0.0") @DecimalMax("1.0") double jitterFactor) {
+
+        private static final long SECONDS_PER_DAY = 86_400L;
+
+        /**
+         * Verifies that every scheduled retry stays inside the provider's idempotency window.
+         *
+         * <p>The dispatcher derives {@code Resend-Idempotency-Key} from the outbox id, and Resend
+         * honours that key for 24 hours. A retry scheduled past that window would be delivered as a
+         * new email, charging quota twice for one message. Configuration is therefore rejected at
+         * startup instead of being discovered during an incident.
+         *
+         * <p>The bound includes the upward jitter applied to each delay, so the worst-case schedule
+         * ({@code (maxAttempts - 1) * maxDelaySeconds * (1 + jitterFactor)}) is what has to fit.
+         *
+         * @return {@code true} when the last retry ({@code maxAttempts - 1}), including jitter,
+         *     still falls before the 24-hour idempotency window closes
+         */
+        @AssertTrue(
+                message =
+                        "ctt.mail.retry: (max-attempts - 1) * max-delay-seconds * (1 + jitter-factor)"
+                                + " must be less than 86400 so a retried send keeps its Resend"
+                                + " idempotency key valid")
+        public boolean isRetryWindowWithinIdempotencyWindow() {
+            double worstCaseDelay = maxDelaySeconds * (1.0 + jitterFactor);
+            return (maxAttempts - 1) * worstCaseDelay < SECONDS_PER_DAY;
+        }
+    }
 }
