@@ -32,7 +32,7 @@ public class OpenApiConfig {
                         new Info()
                                 .title("Code Time Tracker API")
                                 .version(appVersion)
-                                .description("Code Time Tracker Server API"))
+                                .description("HTTP API for Code Time Tracker."))
                 .components(
                         new Components()
                                 .addSecuritySchemes(

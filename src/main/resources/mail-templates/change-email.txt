@@ -8,4 +8,4 @@ This verification link will expire in [(${expirationMinutes})] minutes.
 
 If you didn't request this email change, you can safely ignore this email. Your email address will remain unchanged.
 
-© 2026 CTT Server. All rights reserved.
+© 2026 Code Time Tracker. All rights reserved.

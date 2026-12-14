@@ -6,3 +6,5 @@ You can use it to sign in without a password. If you did not add this passkey, r
 security settings and change your password immediately.
 
 This is a security notification. No action is required if you recognize this change.
+
+© 2026 Code Time Tracker. All rights reserved.
