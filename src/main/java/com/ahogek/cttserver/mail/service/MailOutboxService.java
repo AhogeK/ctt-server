@@ -74,16 +74,19 @@ public class MailOutboxService {
     private final MailTemplateRenderer renderer;
     private final CttMailProperties properties;
     private final AuditLogService auditLog;
+    private final MailBudgetService budgetService;
 
     public MailOutboxService(
             MailOutboxRepository repository,
             MailTemplateRenderer renderer,
             CttMailProperties properties,
-            AuditLogService auditLog) {
+            AuditLogService auditLog,
+            MailBudgetService budgetService) {
         this.repository = repository;
         this.renderer = renderer;
         this.properties = properties;
         this.auditLog = auditLog;
+        this.budgetService = budgetService;
     }
 
     /**
@@ -98,7 +101,8 @@ public class MailOutboxService {
      * @param token the verification token for the email link
      * @return {@link EmptyResponse} indicating success, with {@code idempotentSkip=true} if the
      *     request was deduplicated within the idempotent window
-     * @throws TooManyRequestsException if rate limit is exceeded (ErrorCode.MAIL_004)
+     * @throws TooManyRequestsException with {@code MAIL_004} when the recipient's anti-abuse window
+     *     is full, or {@code RATE_LIMIT_002} when the daily sending budget is exhausted
      */
     @Transactional
     public EmptyResponse enqueueVerificationEmail(
@@ -135,15 +139,34 @@ public class MailOutboxService {
      * <p>Rate-limited to 3 requests per 5 minutes window. Pre-renders HTML and text templates
      * before persistence.
      *
+     * <p>Joined to the caller's transaction, with {@link TooManyRequestsException} excluded from
+     * rollback. The two properties are deliberate and depend on each other:
+     *
+     * <ul>
+     *   <li>Joining the transaction keeps the outbox row atomic with the reset token and audit
+     *       entry the caller writes. {@code REQUIRES_NEW} would commit the row on its own, so a
+     *       later failure in the caller — including a failure to save its own token — would leave a
+     *       committed outbox row whose link points at a token that never existed.
+     *   <li>{@code noRollbackFor} keeps a suppressed {@code RATE_LIMIT_002}/{@code MAIL_004}
+     *       rejection from marking the shared transaction rollback-only. The caller catches that
+     *       exception and still has to commit the token and audit entry; without the exclusion the
+     *       shared transaction would roll back at commit time with an {@code
+     *       UnexpectedRollbackException}.
+     * </ul>
+     *
+     * <p>The rejection is raised before anything is written, so excluding it from rollback cannot
+     * preserve a half-written outbox row.
+     *
      * @param userId the user's unique identifier
      * @param username the user's display name for email personalization
      * @param email the recipient email address
      * @param token the password reset token for the email link
      * @return {@link EmptyResponse} indicating success, with {@code idempotentSkip=true} if the
      *     request was deduplicated within the idempotent window
-     * @throws TooManyRequestsException if rate limit is exceeded (ErrorCode.MAIL_004)
+     * @throws TooManyRequestsException with {@code MAIL_004} when the recipient's anti-abuse window
+     *     is full, or {@code RATE_LIMIT_002} when the daily sending budget is exhausted
      */
-    @Transactional
+    @Transactional(noRollbackFor = TooManyRequestsException.class)
     public EmptyResponse enqueuePasswordResetEmail(
             UUID userId, String username, String email, String token) {
         if (isIdempotentSkip(userId, email, BIZ_TYPE_PASSWORD_RESET)) {
@@ -184,7 +207,8 @@ public class MailOutboxService {
      * @param token the email change verification token
      * @return {@link EmptyResponse} indicating success, with {@code idempotentSkip=true} if the
      *     request was deduplicated within the idempotent window
-     * @throws TooManyRequestsException if rate limit is exceeded (ErrorCode.MAIL_004)
+     * @throws TooManyRequestsException with {@code MAIL_004} when the target address's anti-abuse
+     *     window is full, or {@code RATE_LIMIT_002} when the daily sending budget is exhausted
      */
     @Transactional
     public EmptyResponse enqueueChangeEmailVerification(
@@ -226,7 +250,8 @@ public class MailOutboxService {
      * @param email the recipient
      * @param passkeyName the label chosen for the credential
      * @return {@link EmptyResponse} indicating success
-     * @throws TooManyRequestsException if the notification rate limit is exceeded
+     * @throws TooManyRequestsException with {@code MAIL_004} when the recipient's anti-abuse window
+     *     is full, or {@code RATE_LIMIT_002} when the daily sending budget is exhausted
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public EmptyResponse enqueuePasskeyAddedEmail(
@@ -251,20 +276,35 @@ public class MailOutboxService {
         return EmptyResponse.ok("Passkey notification queued successfully");
     }
 
+    /**
+     * Applies the per-recipient anti-abuse window and then the daily sending budget.
+     *
+     * <p>Both guards run before any template is rendered. The anti-abuse query counts every row in
+     * its window, including failed and cancelled deliveries, so a permanently rejected address
+     * cannot escape it. Only a request that passes both guards may reserve budget, which keeps a
+     * rejected call from consuming the daily allowance.
+     *
+     * @param email recipient address
+     * @param bizType business category
+     * @param window anti-abuse window for this business type
+     * @throws TooManyRequestsException with {@code MAIL_004} when the anti-abuse window is full, or
+     *     {@code RATE_LIMIT_002} when the daily budget is exhausted
+     */
     private void checkRateLimit(String email, String bizType, Duration window) {
         Instant windowStart = Instant.now().minus(window);
-        long count = repository.countDuplicates(email, bizType, ACTIVE_STATUSES, windowStart);
+        long count = repository.countAttempts(email, bizType, windowStart);
 
         if (count >= RATE_LIMIT_THRESHOLD) {
             Instant retryAfter =
                     repository
-                            .findEarliestDuplicateCreatedAt(
-                                    email, bizType, ACTIVE_STATUSES, windowStart)
+                            .findEarliestAttemptCreatedAt(email, bizType, windowStart)
                             .map(t -> t.plus(window))
                             .orElse(null);
 
             throw new TooManyRequestsException(ErrorCode.MAIL_004, null, retryAfter);
         }
+
+        budgetService.enforceDailyBudget(email);
     }
 
     private boolean isIdempotentSkip(UUID bizId, String recipient, String bizType) {

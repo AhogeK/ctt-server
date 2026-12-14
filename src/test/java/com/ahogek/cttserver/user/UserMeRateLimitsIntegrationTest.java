@@ -136,6 +136,50 @@ class UserMeRateLimitsIntegrationTest {
                 .isEqualTo("RATE_LIMIT_001");
     }
 
+    @Test
+    @DisplayName("Should reject the sixth email change request within the hour with 429")
+    void shouldRejectSixthEmailChangeRequest_whenWithinTheHour() throws Exception {
+        String jwt = registerVerifyAndLogin(uniqueEmail());
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            String body =
+                    "{\"newEmail\":\"change-"
+                            + UUID.randomUUID()
+                            + "@test.example\",\"password\":\""
+                            + PASSWORD
+                            + "\"}";
+            assertThat(
+                            mvc.post()
+                                    .uri("/api/v1/users/me/email/change-request")
+                                    .header("Authorization", "Bearer " + jwt)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(body)
+                                    .with(csrf())
+                                    .exchange())
+                    .as("attempt %s of 5 should still be allowed", attempt)
+                    .hasStatusOk();
+        }
+
+        String sixthBody =
+                "{\"newEmail\":\"change-"
+                        + UUID.randomUUID()
+                        + "@test.example\",\"password\":\""
+                        + PASSWORD
+                        + "\"}";
+        assertThat(
+                        mvc.post()
+                                .uri("/api/v1/users/me/email/change-request")
+                                .header("Authorization", "Bearer " + jwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(sixthBody)
+                                .with(csrf())
+                                .exchange())
+                .hasStatus(429)
+                .bodyJson()
+                .extractingPath("$.code")
+                .isEqualTo("RATE_LIMIT_001");
+    }
+
     private String uniqueEmail() {
         return "rate-limit." + UUID.randomUUID() + "@test.example";
     }

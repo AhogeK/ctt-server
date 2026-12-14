@@ -12,8 +12,10 @@ import com.ahogek.cttserver.auth.repository.PasswordResetTokenRepository;
 import com.ahogek.cttserver.auth.repository.RefreshTokenRepository;
 import com.ahogek.cttserver.common.exception.ConflictException;
 import com.ahogek.cttserver.common.exception.ErrorCode;
+import com.ahogek.cttserver.common.exception.TooManyRequestsException;
 import com.ahogek.cttserver.common.exception.UnauthorizedException;
 import com.ahogek.cttserver.common.response.EmptyResponse;
+import com.ahogek.cttserver.common.utils.DesensitizeUtils;
 import com.ahogek.cttserver.common.utils.TokenUtils;
 import com.ahogek.cttserver.mail.service.MailOutboxService;
 import com.ahogek.cttserver.user.entity.User;
@@ -45,6 +47,14 @@ public class PasswordResetService {
 
     private static final Logger log = LoggerFactory.getLogger(PasswordResetService.class);
     private static final Duration TOKEN_TTL = Duration.ofHours(1);
+
+    /**
+     * The single response returned for every reset request, whether the email is unknown, the user
+     * is inactive, or the notification was suppressed by mail protection. Keeping one literal makes
+     * the anti-enumeration guarantee verifiable instead of incidental.
+     */
+    private static final String GENERIC_RESET_MESSAGE =
+            "If your email address exists in our database, you will receive a password recovery link at your email address in a few minutes.";
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
@@ -91,11 +101,21 @@ public class PasswordResetService {
      *   <li>Log audit event (PASSWORD_RESET_REQUESTED or PASSWORD_RESET_EMAIL_NOT_FOUND)
      * </ol>
      *
+     * <p>If the mail enqueue is rejected by the recipient anti-abuse window ({@code MAIL_004}) or
+     * the daily sending budget ({@code RATE_LIMIT_002}), the response is the same generic success
+     * as for an unknown or inactive user. Returning 429 there would reveal that the account exists
+     * and is active. The token created above stays persisted, so a later request revokes it and can
+     * enqueue normally once the budget recovers.
+     *
+     * <p>Every branch returns the same {@link #genericResetResponse()}: unknown or inactive user,
+     * enqueued mail, idempotent skip, and budget or recipient anti-abuse suppression. The mail
+     * outbox result is intentionally discarded — its message and {@code idempotentSkip} flag would
+     * otherwise tell an unauthenticated caller whether the address exists and mail was sent.
+     *
      * @param email the email address to send reset link to
      * @param ip the client IP address for audit logging
      * @param userAgent the client User-Agent for audit logging
-     * @return EmptyResponse indicating success, with idempotentSkip flag if request was
-     *     deduplicated
+     * @return the same generic success response for every outcome
      */
     @Transactional
     public EmptyResponse requestReset(String email, String ip, String userAgent) {
@@ -108,9 +128,7 @@ public class PasswordResetService {
                     ResourceType.UNKNOWN,
                     null,
                     "Email not found or user not active");
-            return EmptyResponse.ok(
-                    "If your email address exists in our database, you will receive a password recovery link at your email address in a few minutes.",
-                    false);
+            return genericResetResponse();
         }
 
         User user = userOpt.get();
@@ -131,9 +149,18 @@ public class PasswordResetService {
 
         tokenRepository.save(token);
 
-        EmptyResponse mailResponse =
-                mailOutboxService.enqueuePasswordResetEmail(
-                        user.getId(), user.getDisplayName(), user.getEmail(), rawToken);
+        // The returned EmptyResponse is discarded on purpose: an idempotent skip and a budget or
+        // anti-abuse rejection both mean no mail is on its way, and reporting either would reveal
+        // that the address belongs to an active account.
+        try {
+            mailOutboxService.enqueuePasswordResetEmail(
+                    user.getId(), user.getDisplayName(), user.getEmail(), rawToken);
+        } catch (TooManyRequestsException ex) {
+            log.warn(
+                    "Password reset email suppressed for {}: {}",
+                    DesensitizeUtils.maskEmail(user.getEmail()),
+                    ex.errorCode().name());
+        }
 
         auditLogService.logSuccess(
                 user.getId(),
@@ -141,7 +168,11 @@ public class PasswordResetService {
                 ResourceType.USER,
                 user.getId().toString());
 
-        return mailResponse;
+        return genericResetResponse();
+    }
+
+    private static EmptyResponse genericResetResponse() {
+        return EmptyResponse.ok(GENERIC_RESET_MESSAGE, false);
     }
 
     /**

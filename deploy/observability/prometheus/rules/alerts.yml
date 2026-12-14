@@ -112,6 +112,43 @@ groups:
             query failed) or over 5 minutes old. The mail poller may be stuck.
             See docs/observability.md#alerting.
 
+      # Daily mail budget exhausted installation-wide: every enqueue is refused
+      # until UTC midnight, so verification, reset and notice mail stops for
+      # everyone. The counter only moves when a send is actually refused, so any
+      # increase is real signal. It is summed so the budget dimension stays on
+      # the metric (type) instead of riding into the alert as a label.
+      - alert: MailBudgetGlobalExhausted
+        expr: >-
+          sum(increase(cttserver_business_mail_budget_rejections_total{type="GLOBAL"}[10m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Installation-wide daily mail budget exhausted
+          description: >-
+            Sends are being refused because the installation-wide daily mail
+            budget is spent; nobody receives verification or password-reset mail
+            until UTC midnight or the quota is raised. See
+            docs/observability.md#alerting.
+
+      # One recipient over their own ceiling is usually abuse, a retry loop or a
+      # limit set too low. It only affects that address, so it warns instead of
+      # paging, and waits longer than the global rule because a single burst can
+      # be legitimate.
+      - alert: MailBudgetRecipientExhausted
+        expr: >-
+          sum(increase(cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Per-recipient daily mail budget exhausted
+          description: >-
+            At least one address is asking for more mail than its daily budget
+            allows — abuse, a retry loop or a misconfigured limit. The address
+            is not in the metric; read the budget rejection log lines. See
+            docs/observability.md#alerting.
+
       # Leaderboard recompute backlog persists for 30 minutes: the queue stops
       # draining, so rankings shown to users go stale. NaN is the Redis read
       # failing, which leaves the backlog unmeasurable for the same 30 minutes.

@@ -4,6 +4,7 @@ import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.common.BaseIntegrationTest;
 import com.ahogek.cttserver.common.LoopbackHttpProbe;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.AuditWriteOutcome;
+import com.ahogek.cttserver.common.metrics.BusinessMetrics.MailBudgetScope;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncOperation;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncOutcome;
 import com.ahogek.cttserver.common.metrics.BusinessMetrics.SyncPayload;
@@ -56,6 +57,8 @@ class BusinessMetricsScrapeIntegrationTest {
                 Duration.ofMillis(12));
         businessMetrics.recordRateLimitRejection(RateLimitType.USER);
         businessMetrics.recordAuditWrite(SecuritySeverity.INFO, AuditWriteOutcome.WRITTEN);
+        businessMetrics.recordMailSent();
+        businessMetrics.recordMailBudgetRejection(MailBudgetScope.GLOBAL);
 
         String scrape = scrape();
 
@@ -78,6 +81,9 @@ class BusinessMetricsScrapeIntegrationTest {
         assertThat(seriesOf(scrape, "cttserver_business_mail_pending"))
                 .anySatisfy(line -> assertThat(line).contains("status=\"PENDING\""));
         assertThat(seriesOf(scrape, "cttserver_business_mail_pending_oldest_seconds")).isNotEmpty();
+        assertThat(seriesOf(scrape, "cttserver_business_mail_sent_total")).isNotEmpty();
+        assertThat(seriesOf(scrape, "cttserver_business_mail_budget_rejections_total"))
+                .anySatisfy(line -> assertThat(line).contains("type=\"GLOBAL\""));
         assertThat(seriesOf(scrape, "cttserver_business_leaderboard_pending_recomputes"))
                 .isNotEmpty();
     }

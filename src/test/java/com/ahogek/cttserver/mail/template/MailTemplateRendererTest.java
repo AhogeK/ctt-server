@@ -62,8 +62,8 @@ class MailTemplateRendererTest {
 
             // Then
             assertThat(htmlOutput)
-                    .contains("CTT Server") // Header
-                    .contains("All rights reserved") // Footer
+                    .contains("Code Time Tracker") // Header
+                    .contains("Code Time Tracker. All rights reserved") // Footer
                     .contains("<html")
                     .contains("</html>");
         }

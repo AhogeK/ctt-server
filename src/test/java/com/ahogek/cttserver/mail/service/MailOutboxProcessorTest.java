@@ -5,6 +5,7 @@ import com.ahogek.cttserver.audit.enums.ResourceType;
 import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.audit.model.AuditDetails;
 import com.ahogek.cttserver.audit.service.AuditLogService;
+import com.ahogek.cttserver.common.metrics.BusinessMetrics;
 import com.ahogek.cttserver.mail.dispatch.ExponentialBackoffRetryStrategy;
 import com.ahogek.cttserver.mail.dispatch.MailDispatcher;
 import com.ahogek.cttserver.mail.entity.MailOutbox;
@@ -39,6 +40,7 @@ import java.util.stream.Collectors;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,13 +65,19 @@ class MailOutboxProcessorTest {
     @Captor private ArgumentCaptor<MailOutbox> outboxCaptor;
     @Captor private ArgumentCaptor<AuditDetails> auditDetailsCaptor;
 
+    private SimpleMeterRegistry registry;
     private MailOutboxProcessor processor;
 
     @BeforeEach
     void setUp() {
+        registry = new SimpleMeterRegistry();
         processor =
                 new MailOutboxProcessor(
-                        outboxRepository, mailDispatcher, auditLogService, retryStrategy);
+                        outboxRepository,
+                        mailDispatcher,
+                        auditLogService,
+                        retryStrategy,
+                        new BusinessMetrics(registry));
     }
 
     @Nested
@@ -103,6 +111,7 @@ class MailOutboxProcessorTest {
             assertThat(details.ext()).containsEntry("templateName", outbox.getTemplateCode());
             assertThat(details.ext()).doesNotContainKey("recipientMasked");
             assertThat(details.ext()).containsEntry("retryCount", outbox.getRetryCount());
+            assertThat(registry.get(BusinessMetrics.MAIL_SENT).counter().count()).isEqualTo(1.0);
         }
     }
 
