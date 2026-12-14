@@ -339,6 +339,8 @@ tests:
         values: 0+0x12
       - series: cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}
         values: 0+0x12
+      - series: cttserver_business_mail_budget_rejections_total{type="CLIENT_IP"}
+        values: 0+0x12
     alert_rule_test:
       - eval_time: 12m
         alertname: MailBudgetGlobalExhausted
@@ -346,18 +348,22 @@ tests:
       - eval_time: 12m
         alertname: MailBudgetRecipientExhausted
         exp_alerts: []
+      - eval_time: 12m
+        alertname: MailBudgetClientIpExhausted
+        exp_alerts: []
 
-  # A recipient ceiling is a warning and waits ten minutes; the labels are
-  # exact, so the `type` dimension must not ride into the alert.
+  # A recipient ceiling is a warning and holds for five minutes, so a single
+  # refusal fires; the labels are exact, so the `type` dimension must not ride
+  # into the alert.
   - interval: 1m
     input_series:
       - series: cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}
         values: 0+1x12
     alert_rule_test:
-      - eval_time: 6m
+      - eval_time: 5m
         alertname: MailBudgetRecipientExhausted
         exp_alerts: []
-      - eval_time: 12m
+      - eval_time: 6m
         alertname: MailBudgetRecipientExhausted
         exp_alerts:
           - exp_labels:
@@ -365,6 +371,25 @@ tests:
             exp_annotations:
               summary: Per-recipient daily mail budget exhausted
               description: At least one address is asking for more mail than its daily budget allows — abuse, a retry loop or a misconfigured limit. The address is not in the metric; read the budget rejection log lines. See docs/observability.md#alerting.
+
+  # A client IP ceiling is a warning with the same five-minute hold as the
+  # recipient rule; the `type` dimension stays on the metric.
+  - interval: 1m
+    input_series:
+      - series: cttserver_business_mail_budget_rejections_total{type="CLIENT_IP"}
+        values: 0+1x12
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MailBudgetClientIpExhausted
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MailBudgetClientIpExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Per-client-IP daily mail budget exhausted
+              description: At least one client IP is triggering more mail than its daily budget allows — a scripted registration or reset flood, a retry loop or a misconfigured limit. The address is not in the metric; read the budget rejection log lines. See docs/observability.md#alerting.
 
   # Zero is the bootstrap state before the first verified publish, not a
   # retention regression; the `> 0` guard must keep the rule quiet.

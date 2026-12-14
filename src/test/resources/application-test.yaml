@@ -27,6 +27,7 @@ ctt:
       # classes exhaust it. Budget behaviour is pinned by tests that override these limits.
       global-daily: 100000
       per-recipient-daily: 10000
+      per-client-ip-daily: 100000
   leaderboard:
     backfill-initial-delay-ms: 86400000
 #

@@ -133,12 +133,12 @@ groups:
 
       # One recipient over their own ceiling is usually abuse, a retry loop or a
       # limit set too low. It only affects that address, so it warns instead of
-      # paging, and waits longer than the global rule because a single burst can
-      # be legitimate.
+      # paging; the counter moves only on an actual refusal, so one refusal held
+      # for five minutes is already signal rather than a legitimate burst.
       - alert: MailBudgetRecipientExhausted
         expr: >-
           sum(increase(cttserver_business_mail_budget_rejections_total{type="RECIPIENT"}[10m])) > 0
-        for: 10m
+        for: 5m
         labels:
           severity: warning
         annotations:
@@ -148,6 +148,24 @@ groups:
             allows — abuse, a retry loop or a misconfigured limit. The address
             is not in the metric; read the budget rejection log lines. See
             docs/observability.md#alerting.
+
+      # One client IP over its own ceiling is the signature of a script cycling
+      # recipient addresses (registration or reset flooding) rather than of a
+      # single address's abuse. It still only affects that caller, so it warns,
+      # and the metric carries no address — the log lines hold the masked value.
+      - alert: MailBudgetClientIpExhausted
+        expr: >-
+          sum(increase(cttserver_business_mail_budget_rejections_total{type="CLIENT_IP"}[10m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Per-client-IP daily mail budget exhausted
+          description: >-
+            At least one client IP is triggering more mail than its daily budget
+            allows — a scripted registration or reset flood, a retry loop or a
+            misconfigured limit. The address is not in the metric; read the
+            budget rejection log lines. See docs/observability.md#alerting.
 
       # Leaderboard recompute backlog persists for 30 minutes: the queue stops
       # draining, so rankings shown to users go stale. NaN is the Redis read

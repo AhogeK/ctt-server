@@ -26,7 +26,8 @@ guard collects every violation into one message, so one restart lists everything
 | `MAIL_FROM_ADDRESS` | environment | sender address on a verified Resend domain |
 | `MAIL_FROM_NAME` | environment, optional | display name on outgoing mail; defaults to `Code Time Tracker` |
 | `MAIL_BUDGET_GLOBAL_DAILY` | environment, optional | installation-wide ceiling of transactional emails per UTC day; defaults to `80`, which leaves 20% headroom under the assumed 100/day Resend free plan |
-| `MAIL_BUDGET_PER_RECIPIENT_DAILY` | environment, optional | per-recipient ceiling per UTC day, shared by every business mail type; defaults to `8` |
+| `MAIL_BUDGET_PER_RECIPIENT_DAILY` | environment, optional | per-recipient ceiling per UTC day, applied per business mail type; defaults to `8` |
+| `MAIL_BUDGET_PER_CLIENT_IP_DAILY` | environment, optional | per-client-IP ceiling per UTC day, keyed by the trusted client address from the request context (an IPv6 caller is counted at its /64 prefix); defaults to `20`. Sends outside a request carry no IP and skip this counter |
 | `AUDIT_RETENTION_DAYS` | environment, optional | the production profile defaults to `180` ([ADR-0002](decisions/ADR-0002-audit-retention-policy.md)); `0` stops deletion |
 | `MANAGEMENT_PORT` | environment, optional | loopback management server for probes and metrics; defaults to `8081` and must differ from `SERVER_PORT` |
 | `MANAGEMENT_ADDRESS` | environment, optional | defaults to `127.0.0.1` and must stay loopback in production — the guard rejects any other value, so the scraper shares the host network namespace |
@@ -34,14 +35,17 @@ guard collects every violation into one message, so one restart lists everything
 | `TRACING_EXPORT_ENABLED` | environment, optional | production profile defaults to `true`; the guard refuses a production instance that disables it |
 | `OTLP_TRACING_ENDPOINT` | environment, optional | OTLP/HTTP receiver address, defaults to `http://127.0.0.1:4318/v1/traces` (Tempo in the deployment stack); belongs to the deployment contract |
 
-The three mail values are optional because the application carries working defaults. Setting any of
-them in the environment (or in the production overlay) overrides `ctt.mail.from.name` or
-`ctt.mail.budget.global-daily` / `per-recipient-daily` respectively; both budget ceilings must be at
-least `1`, and exhausting either one rejects the enqueue with `429` (`RATE_LIMIT_002`) until the next
-UTC midnight, with one deliberate exception: password-reset requests absorb the rejection (and the
-`MAIL_004` recipient window and idempotent skips) into their generic `200` success body, so an
-unauthenticated caller cannot learn that the address is known and active — see
-[Email delivery](email-delivery.md#daily-send-budget).
+The mail values are optional because the application carries working defaults. Setting any of them
+in the environment (or in the production overlay) overrides `ctt.mail.from.name` or
+`ctt.mail.budget.global-daily` / `per-recipient-daily` / `per-client-ip-daily` respectively; every
+budget ceiling must be at least `1`, and exhausting any of them rejects the enqueue with `429`
+(`RATE_LIMIT_002`) until the next UTC midnight, with one deliberate exception: password-reset
+requests absorb the rejection (and the `MAIL_004` recipient window and idempotent skips) into their
+generic `200` success body, so an unauthenticated caller cannot learn that the address is known and
+active — see [Email delivery](email-delivery.md#daily-send-budget). The per-recipient ceiling is
+applied per business type, and the client-IP ceiling only applies when the enqueue runs inside a
+request; a smaller `MAIL_BUDGET_PER_CLIENT_IP_DAILY` buys tighter protection against scripted
+registration and reset floods at the cost of rejecting shared NAT addresses sooner.
 
 `SPRING_CONFIG_IMPORT=optional:configtree:/run/secrets/` maps every mounted file to a property of
 the same name, so secret files are read without exporting anything. Compose already mounts

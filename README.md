@@ -28,7 +28,7 @@
 - **Operable from the first run.** Health probes and Prometheus metrics are served by a loopback-only
   management server, and the business counters — sync, rate limits, mail backlog, leaderboard backlog and
   audit — carry a bounded label set, so a dashboard or an alert cannot be broken by user data.
-  Nineteen symptom-based rules ship with the stack — request latency, 5xx and 429 ratios, connection-pool
+  Twenty symptom-based rules ship with the stack — request latency, 5xx and 429 ratios, connection-pool
   saturation, the age of the oldest undelivered mail, exhausted daily mail budgets, stale leaderboards,
   dropped audit rows, public endpoint and tunnel reachability, certificate expiry, disk, a page that never
   reached Telegram, and failed or stale backups — graded by blast radius and routed by severity:
