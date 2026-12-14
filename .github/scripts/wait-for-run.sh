@@ -1,35 +1,38 @@
 #!/usr/bin/env bash
-# Waits for one workflow run and prints a verdict the caller can trust.
+# Wait for one workflow run with a bounded low-frequency API read.
 #
-# Two failure modes this closes, both hit for real on 2026-11-16:
+# Do not use `gh run watch` as the verdict: it can stay blocked after GitHub
+# reports the run green. The API is the source of truth; 20 seconds is coarse
+# enough for one run and still completes a normal CI job in a few reads.
 #
-#   gh run watch <id> --exit-status | tail -6
-#
-# The exit status of that pipeline belongs to `tail`, so without `pipefail` a red
-# run reads as green; and the six lines you see are the last steps, not the
-# conclusion. A verdict is three facts together: the watch finished, the run's
-# status is `completed`, and its conclusion is `success`. This asks the API for
-# the last two and returns an exit code matching the verdict.
-#
-# Usage: wait-for-run.sh <run-id>
+# Usage: wait-for-run.sh <run-id> [deadline-seconds]
 set -euo pipefail
 
-run=${1:?usage: wait-for-run.sh <run-id>}
+run=${1:?usage: wait-for-run.sh <run-id> [deadline-seconds]}
+deadline=${2:-1800}
+interval=${WAIT_INTERVAL_SECONDS:-20}
+start=$(date +%s)
 
-watched=0
-gh run watch "$run" --exit-status --interval 10 > /dev/null 2>&1 || watched=$?
+while :; do
+  read -r status conclusion attempt < <(
+    gh run view "$run" --json status,conclusion,attempt \
+      --jq '"\(.status) \(.conclusion // "none") \(.attempt)"'
+  )
+  printf 'run %s attempt %s status %s conclusion %s\n' \
+    "$run" "$attempt" "$status" "$conclusion"
 
-read -r status conclusion attempt < <(
-  gh run view "$run" --json status,conclusion,attempt --jq '"\(.status) \(.conclusion) \(.attempt)"'
-)
+  if [ "$status" = completed ]; then
+    if [ "$conclusion" = success ]; then
+      echo "VERDICT: green"
+      exit 0
+    fi
+    echo "VERDICT: RED"
+    exit 1
+  fi
+  if [ "$(date +%s)" -ge $((start + deadline)) ]; then
+    echo "VERDICT: RED (deadline ${deadline}s; read the API before treating CI as slow)"
+    exit 3
+  fi
 
-printf 'run %s attempt %s status %s conclusion %s\n' \
-  "$run" "$attempt" "$status" "${conclusion:-none}"
-
-if [ "$status" = completed ] && [ "$conclusion" = success ] && [ "$watched" -eq 0 ]; then
-  echo "VERDICT: green"
-  exit 0
-fi
-
-echo "VERDICT: RED"
-exit 1
+  sleep "$interval"
+done
