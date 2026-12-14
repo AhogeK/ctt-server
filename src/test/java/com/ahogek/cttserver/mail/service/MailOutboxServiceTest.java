@@ -6,6 +6,9 @@ import com.ahogek.cttserver.audit.enums.SecuritySeverity;
 import com.ahogek.cttserver.audit.model.AuditDetails;
 import com.ahogek.cttserver.audit.service.AuditLogService;
 import com.ahogek.cttserver.common.config.properties.CttMailProperties;
+import com.ahogek.cttserver.common.context.ClientIdentity;
+import com.ahogek.cttserver.common.context.RequestContext;
+import com.ahogek.cttserver.common.context.RequestInfo;
 import com.ahogek.cttserver.common.exception.ErrorCode;
 import com.ahogek.cttserver.common.exception.TooManyRequestsException;
 import com.ahogek.cttserver.common.response.EmptyResponse;
@@ -248,7 +251,32 @@ class MailOutboxServiceTest {
 
             service.enqueueVerificationEmail(UUID.randomUUID(), "user", email, "token");
 
-            verify(budgetService).enforceDailyBudget(email);
+            verify(budgetService).enforceDailyBudget(email, "REGISTER_VERIFY", null);
+        }
+
+        @Test
+        @DisplayName("should pass the trusted client IP from the request context")
+        void shouldPassClientIp_whenRequestContextIsBound() {
+            String email = "test@example.com";
+            when(repository.countAttempts(anyString(), anyString(), any())).thenReturn(0L);
+            when(renderer.renderHtml(any())).thenReturn("<html></html>");
+            when(renderer.renderText(any())).thenReturn("text");
+            RequestInfo requestInfo =
+                    new RequestInfo(
+                            "trace-1",
+                            "203.0.113.55",
+                            "TestAgent",
+                            "/api/v1/auth/verify-email",
+                            "POST",
+                            ClientIdentity.empty());
+
+            ScopedValue.where(RequestContext.CONTEXT, requestInfo)
+                    .run(
+                            () ->
+                                    service.enqueueVerificationEmail(
+                                            UUID.randomUUID(), "user", email, "token"));
+
+            verify(budgetService).enforceDailyBudget(email, "REGISTER_VERIFY", "203.0.113.55");
         }
 
         @Test
@@ -265,7 +293,7 @@ class MailOutboxServiceTest {
                     .isInstanceOf(TooManyRequestsException.class)
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MAIL_004);
 
-            verify(budgetService, never()).enforceDailyBudget(anyString());
+            verify(budgetService, never()).enforceDailyBudget(anyString(), anyString(), any());
         }
 
         @Test
@@ -278,7 +306,7 @@ class MailOutboxServiceTest {
                                     null,
                                     Instant.now().plusSeconds(3600)))
                     .when(budgetService)
-                    .enforceDailyBudget(anyString());
+                    .enforceDailyBudget(anyString(), anyString(), any());
 
             assertThatThrownBy(
                             () ->

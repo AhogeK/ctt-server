@@ -177,7 +177,7 @@ All endpoints protected by `@RateLimit` return HTTP 429 with the following retry
 | HTTP Header    | `Retry-After: <seconds>` — remaining seconds until window reset (RFC 7231) |
 | Error Code     | `RATE_LIMIT_001` for a dimension bucket or the global ceiling; `MAIL_004` for a recipient inside the mail anti-abuse window; `RATE_LIMIT_002` for an exhausted daily mail budget |
 | Response Field | `retryAfter` — ISO-8601 absolute timestamp of the window reset    |
-| Daily budget   | `RATE_LIMIT_002` (`Daily quota exceeded`) when the installation-wide or per-recipient UTC-day mail budget is spent; `Retry-After` counts to the next UTC midnight |
+| Daily budget   | `RATE_LIMIT_002` (`Daily quota exceeded`) when the installation-wide, per-recipient-per-business-type or per-client-IP UTC-day mail budget is spent; `Retry-After` counts to the next UTC midnight |
 
 `RATE_LIMIT_001` is also what `GlobalRequestGuard` raises when the installation-wide requests-per-second
 ceiling is hit, so the same code can arrive from the dimension bucket or from that ceiling.

@@ -84,6 +84,7 @@ class BusinessMetricsTest {
         metrics.recordMailBudgetRejection(MailBudgetScope.GLOBAL);
         metrics.recordMailBudgetRejection(MailBudgetScope.RECIPIENT);
         metrics.recordMailBudgetRejection(MailBudgetScope.RECIPIENT);
+        metrics.recordMailBudgetRejection(MailBudgetScope.CLIENT_IP);
 
         assertThat(counter(BusinessMetrics.MAIL_SENT).count()).isEqualTo(2.0);
         assertThat(
@@ -98,6 +99,12 @@ class BusinessMetricsTest {
                                 .counter()
                                 .count())
                 .isEqualTo(2.0);
+        assertThat(
+                        registry.get(BusinessMetrics.MAIL_BUDGET_REJECTIONS)
+                                .tag(BusinessMetrics.TAG_TYPE, "CLIENT_IP")
+                                .counter()
+                                .count())
+                .isEqualTo(1.0);
     }
 
     @Test

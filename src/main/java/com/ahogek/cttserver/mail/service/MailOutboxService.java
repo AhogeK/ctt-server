@@ -281,8 +281,9 @@ public class MailOutboxService {
      *
      * <p>Both guards run before any template is rendered. The anti-abuse query counts every row in
      * its window, including failed and cancelled deliveries, so a permanently rejected address
-     * cannot escape it. Only a request that passes both guards may reserve budget, which keeps a
-     * rejected call from consuming the daily allowance.
+     * cannot escape it. Only a request that passes the anti-abuse window and every applicable
+     * budget counter may reserve budget, which keeps a rejected call from consuming the daily
+     * allowance.
      *
      * @param email recipient address
      * @param bizType business category
@@ -304,7 +305,11 @@ public class MailOutboxService {
             throw new TooManyRequestsException(ErrorCode.MAIL_004, null, retryAfter);
         }
 
-        budgetService.enforceDailyBudget(email);
+        budgetService.enforceDailyBudget(email, bizType, clientIp());
+    }
+
+    private static String clientIp() {
+        return RequestContext.current().map(RequestInfo::clientIp).orElse(null);
     }
 
     private boolean isIdempotentSkip(UUID bizId, String recipient, String bizType) {

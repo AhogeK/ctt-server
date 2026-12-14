@@ -30,24 +30,39 @@ is stored in this repository.
 
 Every mail-triggering path (registration verification, password reset, email change, passkey
 security notice) passes through the same budget check when its message is enqueued, before any
-SMTP work happens; retries of an already-enqueued row do not consume budget again. Two counters are
-shared by all users and all mail types, each per UTC day and reset at the next UTC midnight:
+SMTP work happens; retries of an already-enqueued row do not consume budget again. Three counters
+guard each UTC day, reset at the next UTC midnight and are consulted in this order:
 
 - installation-wide ceiling (`ctt.mail.budget.global-daily`, `MAIL_BUDGET_GLOBAL_DAILY`, default
   `80`): leaves 20% headroom under an assumed Resend free plan of 100 emails/day, and paid plans
   raise it through the environment variable;
 - per-recipient ceiling (`ctt.mail.budget.per-recipient-daily`, `MAIL_BUDGET_PER_RECIPIENT_DAILY`,
-  default `8`): hashed from the normalized recipient address and shared across business types.
+  default `8`): keyed by the hashed, normalized recipient address **and** the business type, so a
+  passkey-notice flood cannot exhaust the password-reset or verification allowance for the same
+  address — the owner can still recover their account;
+- per-client-IP ceiling (`ctt.mail.budget.per-client-ip-daily`,
+  `MAIL_BUDGET_PER_CLIENT_IP_DAILY`, default `20`): keyed by the hashed trusted client address
+  resolved by the request-context filter, which only honours forwarded headers from a configured
+  trusted proxy. An IPv6 caller is counted at its /64 prefix — the block one subscriber is normally
+  delegated — so rotating the low 64 bits buys no extra allowance; IPv4 callers are counted per
+  address. It bounds one caller cycling through many recipient addresses, which the first two
+  counters cannot see. A send outside a request context — a scheduler, a test or an internal
+  service call — has no client IP and is checked against the other two counters only.
 
-Exhausting either counter rejects the request with HTTP `429` and error code `RATE_LIMIT_002`
+Exhausting any counter rejects the request with HTTP `429` and error code `RATE_LIMIT_002`
 (`Daily quota exceeded`); the `Retry-After` header carries delta-seconds to the next UTC midnight
 and the body carries the same instant as `retryAfter`. The rejection increments
-`cttserver.business.mail.budget.rejections` with a `type` tag of `GLOBAL` or `RECIPIENT`, while the
-response stays identical for both so a caller cannot learn which counter tripped. Both counters are
-incremented in one atomic Redis script, so concurrent enqueues cannot overshoot a limit, and Redis
-expires them at the next UTC midnight without a scheduled reset job.
+`cttserver.business.mail.budget.rejections` with a `type` tag of `GLOBAL`, `RECIPIENT` or
+`CLIENT_IP`, while the response stays identical for every counter so a caller cannot learn which one
+tripped. All applicable counters are checked before any is incremented in one atomic Redis script,
+so concurrent enqueues cannot overshoot a limit and a rejected call never consumes budget, and Redis
+expires every key at the next UTC midnight without a scheduled reset job. Recipient addresses and
+client IPs are pseudonymised with SHA-256 before they enter a key, and no metric label carries
+either value. That is pseudonymisation, not a confidentiality boundary: anyone who can read the
+Redis keyspace or a `MONITOR` trace can hash candidate addresses and match them, so the hashes must
+not be treated as a secret store.
 
-The password-reset request endpoints are an intentional exception: `RATE_LIMIT_002` from either
+The password-reset request endpoints are an intentional exception: `RATE_LIMIT_002` from any
 budget, `MAIL_004` from the recipient anti-abuse window, and an idempotent mail skip are all
 absorbed and answered with the same generic `200` success body every other reset outcome returns.
 A `429` (or an `idempotentSkip=true` flag) would confirm to an unauthenticated caller that the

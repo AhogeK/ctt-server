@@ -83,7 +83,10 @@ class MailOutboxBudgetIntegrationTest {
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RATE_LIMIT_002);
 
         assertThat(mailOutboxRepository.count()).isEqualTo(1);
-        assertThat(redisTemplate.opsForValue().get(MailBudgetService.recipientKey(RECIPIENT)))
+        assertThat(
+                        redisTemplate
+                                .opsForValue()
+                                .get(MailBudgetService.recipientKey(RECIPIENT, "REGISTER_VERIFY")))
                 .isEqualTo("1");
     }
 
