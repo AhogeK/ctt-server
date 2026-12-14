@@ -115,7 +115,7 @@ ctt:
   mail:
     from:
       address: ${MAIL_FROM_ADDRESS}
-      name: ${MAIL_FROM_NAME:CTT}
+      name: ${MAIL_FROM_NAME:Code Time Tracker}
     outbox:
       poll-interval-ms: ${MAIL_OUTBOX_POLL_INTERVAL_MS:10000}
       batch-size: ${MAIL_OUTBOX_BATCH_SIZE:100}
