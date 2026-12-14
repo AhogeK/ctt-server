@@ -36,18 +36,25 @@ while :; do
 
   printf 'PR %s checks: %s\n' "$pr" "$states"
 
+  if [ "$bad" -gt 0 ]; then
+    echo "VERDICT: RED ($bad failed check(s))"
+    exit 1
+  fi
+
+  branch=$(jq -r '.headRefName // ""' <<<"$rollup")
+  head=$(jq -r '.headRefOid // ""' <<<"$rollup")
+  active_runs=0
+  if [ -n "$branch" ] && [ -n "$head" ]; then
+    active_runs=$(gh run list --branch "$branch" --commit "$head" --limit 20 \
+      --json status --jq '[.[] | select(.status != "completed")] | length')
+  fi
+  if [ "${active_runs:-0}" -gt 0 ]; then
+    printf 'PR %s has %s active workflow run(s); waiting\n' "$pr" "$active_runs"
+    sleep "$interval"
+    continue
+  fi
+
   if [ "$check_count" -eq 0 ]; then
-    branch=$(jq -r '.headRefName // ""' <<<"$rollup")
-    head=$(jq -r '.headRefOid // ""' <<<"$rollup")
-    active_runs=0
-    if [ -n "$branch" ] && [ -n "$head" ]; then
-      active_runs=$(gh run list --branch "$branch" --commit "$head" --limit 20 \
-        --json status --jq '[.[] | select(.status != "completed")] | length')
-    fi
-    if [ "${active_runs:-0}" -gt 0 ]; then
-      sleep "$interval"
-      continue
-    fi
     elapsed=$(($(date +%s) - start))
     if [ "$elapsed" -lt "$no_check_grace" ]; then
       sleep "$interval"
@@ -61,10 +68,6 @@ while :; do
     exit 3
   fi
 
-  if [ "$bad" -gt 0 ]; then
-    echo "VERDICT: RED ($bad failed check(s))"
-    exit 1
-  fi
   if [ "$pending" -eq 0 ]; then
     echo "VERDICT: green"
     exit 0
