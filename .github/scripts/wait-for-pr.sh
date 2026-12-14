@@ -1,33 +1,20 @@
 #!/usr/bin/env bash
-# Wait for every check on one pull request without interval polling.
+# Wait for every check on one pull request with a bounded low-frequency API read.
 #
-# `gh run watch <run-id>` can stay blocked after GitHub reports the run green;
-# on 2026-12-07 that cost 20 minutes. This waiter subscribes once to the PR's
-# check-suite completion events and reads the current checks once at the start
-# and after each event, so a normal PR costs one subscription plus one check
-# read per check suite, not a request every 10 seconds.
+# Do not use `gh event listen` or `gh run watch` as the CI verdict:
+# - event subscriptions miss suites that completed before the subscription attached;
+# - `gh run watch` can stay blocked after GitHub reports the run green.
+# A 20-second API poll is intentionally coarse: it is reliable, bounded by a
+# deadline, and cheap enough for one PR (at most ~45 reads in 15 minutes).
 #
 # Usage: wait-for-pr.sh <pr-number> [deadline-seconds]
 set -euo pipefail
 
 pr=${1:?usage: wait-for-pr.sh <pr-number> [deadline-seconds]}
 deadline=${2:-900}
+interval=${WAIT_INTERVAL_SECONDS:-20}
+no_check_grace=${WAIT_NO_CHECK_GRACE_SECONDS:-180}
 start=$(date +%s)
-
-pr_url=$(gh pr view "$pr" --json url --jq '.url')
-
-print_states() {
-  jq -r '[.[].state] | join(",")' <<<"$1"
-}
-
-count_bad() {
-  jq '[.[] | select(.state == "FAILURE" or .state == "ERROR" or .state == "CANCELLED"
-      or .state == "TIMED_OUT" or .state == "ACTION_REQUIRED")] | length' <<<"$1"
-}
-
-count_pending() {
-  jq '[.[] | select(.state != "SUCCESS" and .state != "SKIPPED")] | length' <<<"$1"
-}
 
 remaining() {
   local left=$((deadline - ($(date +%s) - start)))
@@ -35,42 +22,60 @@ remaining() {
   printf '%s' "$left"
 }
 
-checks=$(gh pr checks "$pr" --json state)
-states=$(print_states "$checks")
-bad=$(count_bad "$checks")
-pending=$(count_pending "$checks")
-
 while :; do
+  rollup=$(gh pr view "$pr" --json statusCheckRollup,mergeStateStatus,headRefName,headRefOid)
+  check_count=$(jq '.statusCheckRollup | length' <<<"$rollup")
+  states=$(jq -r '[.statusCheckRollup[]? | "\(.name)=\(.status // "?")/\(.conclusion // "?")"] | join(",")' <<<"$rollup")
+  bad=$(jq '[.statusCheckRollup[]?
+      | select(.conclusion == "FAILURE" or .conclusion == "ERROR"
+          or .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT"
+          or .conclusion == "ACTION_REQUIRED" or .conclusion == "STARTUP_FAILURE")] | length' <<<"$rollup")
+  pending=$(jq '[.statusCheckRollup[]?
+      | select(.status != "COMPLETED"
+          or (.conclusion != "SUCCESS" and .conclusion != "SKIPPED" and .conclusion != "NEUTRAL"))] | length' <<<"$rollup")
+
   printf 'PR %s checks: %s\n' "$pr" "$states"
+
   if [ "$bad" -gt 0 ]; then
     echo "VERDICT: RED ($bad failed check(s))"
     exit 1
   fi
+
+  branch=$(jq -r '.headRefName // ""' <<<"$rollup")
+  head=$(jq -r '.headRefOid // ""' <<<"$rollup")
+  active_runs=0
+  if [ -n "$branch" ] && [ -n "$head" ]; then
+    active_runs=$(gh run list --branch "$branch" --commit "$head" --limit 20 \
+      --json status --jq '[.[] | select(.status != "completed")] | length')
+  fi
+  if [ "${active_runs:-0}" -gt 0 ]; then
+    printf 'PR %s has %s active workflow run(s); waiting\n' "$pr" "$active_runs"
+    sleep "$interval"
+    continue
+  fi
+
+  if [ "$check_count" -eq 0 ]; then
+    elapsed=$(($(date +%s) - start))
+    if [ "$elapsed" -lt "$no_check_grace" ]; then
+      sleep "$interval"
+      continue
+    fi
+    if [ "$(jq -r '.mergeStateStatus // ""' <<<"$rollup")" = CLEAN ]; then
+      echo "VERDICT: green (no checks reported after ${no_check_grace}s; merge state CLEAN)"
+      exit 0
+    fi
+    echo "VERDICT: RED (no checks reported after ${no_check_grace}s; merge state is not CLEAN)"
+    exit 3
+  fi
+
   if [ "$pending" -eq 0 ]; then
     echo "VERDICT: green"
     exit 0
   fi
-
-  if ! gh event listen \
-        --resource "$pr_url" \
-        --event com.github.pull_request.check_suite.status.changed.v1 \
-        --count 1 \
-        --timeout "$(remaining)" >/dev/null 2>&1; then
-    checks=$(gh pr checks "$pr" --json state)
-    states=$(print_states "$checks")
-    bad=$(count_bad "$checks")
-    pending=$(count_pending "$checks")
-    printf 'PR %s checks after event timeout: %s\n' "$pr" "$states"
-    if [ "$bad" -eq 0 ] && [ "$pending" -eq 0 ]; then
-      echo "VERDICT: green"
-      exit 0
-    fi
-    echo "VERDICT: RED (event deadline ${deadline}s; read the API before treating CI as slow)"
+  if [ "$(date +%s)" -ge $((start + deadline)) ]; then
+    echo "VERDICT: RED (deadline ${deadline}s; read the API before treating CI as slow)"
     exit 3
   fi
 
-  checks=$(gh pr checks "$pr" --json state)
-  states=$(print_states "$checks")
-  bad=$(count_bad "$checks")
-  pending=$(count_pending "$checks")
+  sleep "$interval"
 done
