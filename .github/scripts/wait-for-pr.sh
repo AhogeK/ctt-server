@@ -13,7 +13,7 @@ set -euo pipefail
 pr=${1:?usage: wait-for-pr.sh <pr-number> [deadline-seconds]}
 deadline=${2:-900}
 interval=${WAIT_INTERVAL_SECONDS:-20}
-no_check_grace=${WAIT_NO_CHECK_GRACE_SECONDS:-60}
+no_check_grace=${WAIT_NO_CHECK_GRACE_SECONDS:-180}
 start=$(date +%s)
 
 remaining() {
@@ -23,7 +23,7 @@ remaining() {
 }
 
 while :; do
-  rollup=$(gh pr view "$pr" --json statusCheckRollup,mergeStateStatus)
+  rollup=$(gh pr view "$pr" --json statusCheckRollup,mergeStateStatus,headRefName,headRefOid)
   check_count=$(jq '.statusCheckRollup | length' <<<"$rollup")
   states=$(jq -r '[.statusCheckRollup[]? | "\(.name)=\(.status // "?")/\(.conclusion // "?")"] | join(",")' <<<"$rollup")
   bad=$(jq '[.statusCheckRollup[]?
@@ -37,6 +37,17 @@ while :; do
   printf 'PR %s checks: %s\n' "$pr" "$states"
 
   if [ "$check_count" -eq 0 ]; then
+    branch=$(jq -r '.headRefName // ""' <<<"$rollup")
+    head=$(jq -r '.headRefOid // ""' <<<"$rollup")
+    active_runs=0
+    if [ -n "$branch" ] && [ -n "$head" ]; then
+      active_runs=$(gh run list --branch "$branch" --commit "$head" --limit 20 \
+        --json status --jq '[.[] | select(.status != "completed")] | length')
+    fi
+    if [ "${active_runs:-0}" -gt 0 ]; then
+      sleep "$interval"
+      continue
+    fi
     elapsed=$(($(date +%s) - start))
     if [ "$elapsed" -lt "$no_check_grace" ]; then
       sleep "$interval"
