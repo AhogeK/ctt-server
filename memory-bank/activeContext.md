@@ -1,5 +1,6 @@
 # Active Context
 
+- [2026-12-15] - AGENTS 公共规则提取（AI-only）：把多 agent 并发/直接通信、worktree 生命周期、PR/issue 文本规范、证据与评审收敛、语言边界、资源清理、生产副作用边界等通用规则重构进 `~/.omp/agent/AGENTS.md`（全局瘦身并明确项目可显式覆盖）；ctt-server 保留项目边界，仅修正 §3 PR 交互行损坏并补充全局指针。
 - [2026-12-15] - CI waiter 部分 rollup 事故修正（不再 bump）：PR #158 的 rollup 只有 2 个已完成 check、CI workflow 仍在跑，`wait-for-pr.sh` 因 `pending=0` 直接判绿，属假绿。现在每次判定前先查同一 head 的 workflow run；只要还有未完成 run，就继续等待，不把局部 rollup 当结论。该修复同时进入 develop 与 master，AGENTS §2 已补一句。
 - [2026-12-15] - CI waiter 空 rollup 修正（v0.125.10）：`wait-for-pr.sh` 在 PR 刚创建、`statusCheckRollup` 为空时曾直接判绿；现在空 rollup 先等待 60s 宽限，宽限后仍为空才按 `mergeStateStatus=CLEAN` 判无 CI 的 PR，green；否则 RED。已用 PR #158 的初始空 rollup 场景复现并修正。
 - [2026-12-15] - CI 等待事故修正（v0.125.9）：PR #156 已 6/6 全绿，但 `gh event listen` 仍在等，原因是订阅只收订阅之后的事件，开始前已完成的 check suite 被漏掉；`gh run watch` 也有“GitHub 已报绿但进程仍阻塞”的记录。规则改为：CI 判定只用有截止时间的低频 API 读取（默认 20s），PR 用 `.github/scripts/wait-for-pr.sh`，单 run 用 `wait-for-run.sh`；`gh event listen`/`gh run watch` 只能用于人工 review 事件或辅助，不得作为唯一门。AGENTS §2/§5 已同步。
