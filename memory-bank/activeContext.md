@@ -1,5 +1,7 @@
 # Active Context
 
+- [2026-12-17] - 发布 v0.125.10 + 自动部署钩子：`v0.125.10` 已打 annotated tag 并推送，Publish run `49877283135` success（signed digest `sha256:e3f996…`），GitHub Release 已创建；`publish.yml` 新增 tag-only `deploy` job，发布验签后调用 Jenkins `ctt-server-prod`（需 repo secrets `JENKINS_URL`/`JENKINS_USER`/`JENKINS_API_TOKEN`，缺失则失败）；生产仍为 0.125.5 green（blue 0.125.4），尚未切到 0.125.10。
+- [2026-12-17] - 阶段 release 门禁补口：核对确认 `master` 为 0.125.10，但 git tag 仅到 `v0.125.4`（`v0.125.2`/`v0.125.4`），GitHub Release 为 0；`v0.125.5`–`v0.125.10` 未打 tag/未发 Release。AGENTS §6 已加入阶段完成 release 门禁（exact master annotated tag `v<appVersion>` + GitHub Release，tag 触发 publish.yml；历史缺失不伪造）；实际补发待确认版本与发布窗口。
 - [2026-12-15] - AGENTS 公共规则提取（AI-only）：把多 agent 并发/直接通信、worktree 生命周期、PR/issue 文本规范、证据与评审收敛、语言边界、资源清理、生产副作用边界等通用规则重构进 `~/.omp/agent/AGENTS.md`（全局瘦身并明确项目可显式覆盖）；ctt-server 保留项目边界，仅修正 §3 PR 交互行损坏并补充全局指针。
 - [2026-12-15] - CI waiter 部分 rollup 事故修正（不再 bump）：PR #158 的 rollup 只有 2 个已完成 check、CI workflow 仍在跑，`wait-for-pr.sh` 因 `pending=0` 直接判绿，属假绿。现在每次判定前先查同一 head 的 workflow run；只要还有未完成 run，就继续等待，不把局部 rollup 当结论。该修复同时进入 develop 与 master，AGENTS §2 已补一句。
 - [2026-12-15] - CI waiter 空 rollup 修正（v0.125.10）：`wait-for-pr.sh` 在 PR 刚创建、`statusCheckRollup` 为空时曾直接判绿；现在空 rollup 先等待 60s 宽限，宽限后仍为空才按 `mergeStateStatus=CLEAN` 判无 CI 的 PR，green；否则 RED。已用 PR #158 的初始空 rollup 场景复现并修正。

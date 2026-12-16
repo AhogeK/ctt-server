@@ -99,6 +99,7 @@
 
 > 机制与可复制命令见 `memory-bank/systemPatterns.md`、`docs/ops-runbook.md`、`docs/observability.md`；本节省略事故叙述，只保留执行判据。
 
+- **阶段完成 release 门禁**：非 AI 产品变更合入 `master` 并过质量门后，阶段收口必须有 release：在确切 master commit 上打 annotated tag `v<appVersion>`（`gradle/libs.versions.toml`）并推送，让 `publish.yml` 产出 `X.Y.Z` 镜像与签名；随后创建同名 GitHub Release（英文 notes：变更、镜像 digest、迁移/回滚、验收证据）。tag/Release 不可变，禁止移动、删除或复用；不得指向 develop、AI 提交或之后仅 CI/文档提交。纯 AI/文档轮不建 release；生产部署仍按 digest 走 Jenkins，tag 不替代部署验收。缺失的历史 tag/release 不伪造。
 - 看运行中的状态，不看命令回执：reload 后回读 Caddy admin 配置，再用真实应用端点复核；区分空向量与 0（5xx 用 `or vector(0)`，`probe_success` 空是破损）。
 - 边缘转发用共享 netns 探针证明头和状态码；代理头默认不可信，仅 socket peer 命中可信列表才采信。
 - 平台能力按机制核实：Redis 无来源地址 ACL；白名单只能在主机防火墙/网络分段并写 ADR 与重访触发。
