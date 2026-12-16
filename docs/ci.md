@@ -320,7 +320,21 @@ The `vX.Y.Z` git tag publishes the image tag `X.Y.Z`: the `v` belongs to the
 git tag, the image tag has none. `latest` follows releases rather than the
 branch — the publish workflow turns the action's own `latest` off and adds the
 tag itself for a release only, so an unreleased branch build never becomes the
-image somebody pulls by name.
+image somebody pulls by name. A stage-complete release also has a matching
+GitHub Release with English notes (changes, image digest, migration/rollback and
+verification evidence); the tag alone is not the release record.
+
+### Automatic production deploy
+
+For a `v*` tag, `publish.yml` chains a `deploy` job after the signed image is
+verified. It calls the existing Jenkins job `ctt-server-prod` through
+`buildWithParameters` with the signed digest as `IMAGE_REF` and
+`RELEASE_REF=master`; the Jenkins job remains the owner of the production
+blue-green switch and its observation window. The chain is fail-closed:
+repository secrets `JENKINS_URL`, `JENKINS_USER` and `JENKINS_API_TOKEN` are
+required, and a missing value fails the tag workflow instead of silently
+skipping production. The publish job runs on `master` as well, but its deploy
+job is gated to tags only.
 
 None of these tags are a deployment handle. The build is not byte-reproducible,
 so two builds of one commit are two different images and the tag that names
