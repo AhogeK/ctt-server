@@ -21,7 +21,7 @@ import java.util.concurrent.ExecutionException;
 public class StatsResponseCache {
 
     private static final Logger log = LoggerFactory.getLogger(StatsResponseCache.class);
-    private static final Duration TTL = Duration.ofSeconds(30);
+    private static final Duration TTL = Duration.ofMinutes(5);
     private static final int MAX_ENTRIES = 256;
 
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
