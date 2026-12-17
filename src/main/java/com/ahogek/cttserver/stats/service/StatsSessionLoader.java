@@ -103,7 +103,8 @@ public class StatsSessionLoader {
                        'IntelliJ IDEA' AS ide_name
                 FROM generate_series(1, 22000) AS s(i)
                 """;
-        jdbcTemplate.query(sql, (rs, rowNum) -> mapRow(rs));
+        jdbcTemplate.query(sql, (rs, rowNum) -> mapRow(rs), new Object[0]);
+        loadLive(UUID.randomUUID());
     }
 
     private static CodingSession mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
