@@ -28,6 +28,7 @@ import com.ahogek.cttserver.stats.materialization.service.DailyStatsMaterializer
 import com.ahogek.cttserver.sync.entity.CodingSession;
 import com.ahogek.cttserver.sync.repository.CodingSessionRepository;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,18 +66,41 @@ public class StatsService {
     private final DailyStatsMaterializer dailyStatsMaterializer;
     private final DeviceRepository deviceRepository;
     private final LanguageVocabulary languageVocabulary;
+    private final StatsSessionLoader sessionLoader;
 
+    @Autowired
     public StatsService(
             CodingSessionRepository codingSessionRepository,
             DailyStatsRepository dailyStatsRepository,
             DailyStatsMaterializer dailyStatsMaterializer,
             DeviceRepository deviceRepository,
-            LanguageVocabulary languageVocabulary) {
+            LanguageVocabulary languageVocabulary,
+            StatsSessionLoader sessionLoader) {
         this.codingSessionRepository = codingSessionRepository;
         this.dailyStatsRepository = dailyStatsRepository;
         this.dailyStatsMaterializer = dailyStatsMaterializer;
         this.deviceRepository = deviceRepository;
         this.languageVocabulary = languageVocabulary;
+        this.sessionLoader = sessionLoader;
+    }
+
+    /**
+     * Creates the service without the JDBC read model. Kept for unit tests that exercise the
+     * repository-backed path.
+     */
+    StatsService(
+            CodingSessionRepository codingSessionRepository,
+            DailyStatsRepository dailyStatsRepository,
+            DailyStatsMaterializer dailyStatsMaterializer,
+            DeviceRepository deviceRepository,
+            LanguageVocabulary languageVocabulary) {
+        this(
+                codingSessionRepository,
+                dailyStatsRepository,
+                dailyStatsMaterializer,
+                deviceRepository,
+                languageVocabulary,
+                null);
     }
 
     /**
@@ -498,17 +522,23 @@ public class StatsService {
 
     private List<CodingSession> sessionsOf(UUID userId, SessionFilter filter) {
         if (filter == null) {
-            return codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
+            return sessionLoader != null
+                    ? sessionLoader.loadLive(userId)
+                    : codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
         }
         if (filter.deviceId() != null) {
             requireOwnedDevice(userId, filter.deviceId());
-            return codingSessionRepository.findAllByUserIdAndOriginDeviceIdAndIsDeletedFalse(
-                    userId, filter.deviceId());
+            return sessionLoader != null
+                    ? sessionLoader.loadLiveByDevice(userId, filter.deviceId())
+                    : codingSessionRepository.findAllByUserIdAndOriginDeviceIdAndIsDeletedFalse(
+                            userId, filter.deviceId());
         }
         if (filter.ideName() != null) {
             return sessionsOfIde(userId, filter.ideName());
         }
-        return codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
+        return sessionLoader != null
+                ? sessionLoader.loadLive(userId)
+                : codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
     }
 
     /**
@@ -529,7 +559,9 @@ public class StatsService {
      */
     private List<CodingSession> sessionsOfIde(UUID userId, String ideName) {
         List<CodingSession> sessions =
-                codingSessionRepository.findLiveByUserIdAndIdeName(userId, ideName);
+                sessionLoader != null
+                        ? sessionLoader.loadLiveByIde(userId, ideName)
+                        : codingSessionRepository.findLiveByUserIdAndIdeName(userId, ideName);
         if (sessions.isEmpty() && !anyDeviceCarriesIde(userId, ideName)) {
             throw new NotFoundException(
                     ErrorCode.COMMON_002, "No session or device registered for IDE: " + ideName);
