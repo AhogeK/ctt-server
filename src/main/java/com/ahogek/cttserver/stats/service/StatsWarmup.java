@@ -1,28 +1,25 @@
 package com.ahogek.cttserver.stats.service;
 
+import com.ahogek.cttserver.auth.infrastructure.security.JwtToCurrentUserConverter;
 import com.ahogek.cttserver.language.LanguageVocabulary;
+import com.ahogek.cttserver.stats.enums.DistributionType;
 import com.ahogek.cttserver.sync.entity.CodingSession;
 
 import jakarta.annotation.PostConstruct;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -31,12 +28,13 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Warms the pure statistics calculators during production startup.
+ * Warms the statistics computation and authenticated service path during production startup.
  *
- * <p>The first concurrent dashboard load after a fresh JVM showed multi-second latency from class
- * loading and C2 compilation of the statistics loops, even though subsequent loads were fast. A
- * bounded synthetic session set exercises every calculator path before the application accepts
- * traffic; the work is independent of user data and is skipped in test profiles.
+ * <p>The first concurrent dashboard load after a fresh JVM showed multi-second latency from C2
+ * compilation and class loading of the statistics loops, even though subsequent loads were fast. A
+ * bounded synthetic session set exercises every calculator path, the JDBC row mapper, and the
+ * service methods before the application accepts traffic. No user data is touched and this
+ * component is skipped outside the production profile.
  */
 @Component
 @Profile("prod")
@@ -46,41 +44,29 @@ public class StatsWarmup implements ApplicationRunner {
     private static final int SESSION_COUNT = 22_000;
     private static final ZoneOffset ZONE = ZoneOffset.ofHours(8);
 
-    private static final String[] STATS_PATHS = {
-        "/api/v1/stats/summary?timezoneOffset=480",
-        "/api/v1/stats/heatmap?timezoneOffset=480&start=2025-12-18&end=2026-12-18",
-        "/api/v1/stats/streaks?timezoneOffset=480",
-        "/api/v1/stats/distribution?type=LANGUAGES&timezoneOffset=480",
-        "/api/v1/stats/distribution?type=PROJECTS&timezoneOffset=480",
-        "/api/v1/stats/distribution?type=TIME_OF_DAY&timezoneOffset=480",
-        "/api/v1/stats/hourly?timezoneOffset=480",
-        "/api/v1/stats/hourly-days?timezoneOffset=480",
-        "/api/v1/stats/week-hour?timezoneOffset=480",
-        "/api/v1/stats/recent?limit=20",
-        "/api/v1/stats/heatmap-years?timezoneOffset=480",
-        "/api/v1/stats/heatmap-months?timezoneOffset=480"
-    };
-
     private final LanguageVocabulary languageVocabulary;
     private final StatsSessionLoader sessionLoader;
+    private final StatsService statsService;
     private final JwtEncoder jwtEncoder;
+    private final JwtDecoder jwtDecoder;
+    private final JwtToCurrentUserConverter jwtToCurrentUserConverter;
     private final StatsResponseCache statsResponseCache;
-    private final int serverPort;
-    private final String contextPath;
 
     public StatsWarmup(
             LanguageVocabulary languageVocabulary,
             StatsSessionLoader sessionLoader,
+            StatsService statsService,
             JwtEncoder jwtEncoder,
-            StatsResponseCache statsResponseCache,
-            @Value("${server.port:8080}") int serverPort,
-            @Value("${server.servlet.context-path:}") String contextPath) {
+            JwtDecoder jwtDecoder,
+            JwtToCurrentUserConverter jwtToCurrentUserConverter,
+            StatsResponseCache statsResponseCache) {
         this.languageVocabulary = languageVocabulary;
         this.sessionLoader = sessionLoader;
+        this.statsService = statsService;
         this.jwtEncoder = jwtEncoder;
+        this.jwtDecoder = jwtDecoder;
+        this.jwtToCurrentUserConverter = jwtToCurrentUserConverter;
         this.statsResponseCache = statsResponseCache;
-        this.serverPort = serverPort;
-        this.contextPath = contextPath == null ? "" : contextPath;
     }
 
     @PostConstruct
@@ -113,43 +99,32 @@ public class StatsWarmup implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        warmHttpPath();
+        warmAuthenticatedServicePath();
     }
 
-    private void warmHttpPath() {
+    private void warmAuthenticatedServicePath() {
         UUID warmupUser = UUID.randomUUID();
         try {
-            long started = System.nanoTime();
             String token = warmToken(warmupUser);
-            HttpClient client =
-                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-            int ok = 0;
-            for (String path : STATS_PATHS) {
-                HttpRequest request =
-                        HttpRequest.newBuilder(
-                                        URI.create(
-                                                "http://127.0.0.1:"
-                                                        + serverPort
-                                                        + contextPath
-                                                        + path))
-                                .header("Authorization", "Bearer " + token)
-                                .timeout(Duration.ofSeconds(10))
-                                .GET()
-                                .build();
-                HttpResponse<Void> response =
-                        client.send(request, HttpResponse.BodyHandlers.discarding());
-                if (response.statusCode() == 200) {
-                    ok++;
-                }
+            jwtToCurrentUserConverter.convert(jwtDecoder.decode(token));
+            LocalDate today = LocalDate.now(ZONE);
+            statsService.summary(warmupUser, ZONE, null);
+            statsService.heatmap(warmupUser, ZONE, today.minusYears(1), today, null);
+            statsService.streaks(warmupUser, ZONE, null);
+            for (DistributionType type : DistributionType.values()) {
+                statsService.distribution(warmupUser, ZONE, type, null, null, null);
             }
+            statsService.hourly(warmupUser, ZONE, null, null, null);
+            statsService.hourlyDays(warmupUser, ZONE, null, null, null);
+            statsService.weekHour(warmupUser, ZONE, null, null, null);
+            statsService.recent(warmupUser, 20, null);
+            statsService.heatmapYears(warmupUser, ZONE);
+            statsService.heatmapMonths(warmupUser, ZONE);
+            statsService.ideFilters(warmupUser);
+        } catch (RuntimeException e) {
+            log.warn("Statistics authenticated-path warmup skipped after failure", e);
+        } finally {
             statsResponseCache.evict(warmupUser);
-            log.info(
-                    "Warmed statistics HTTP path: {}/{} probes in {} ms",
-                    ok,
-                    STATS_PATHS.length,
-                    (System.nanoTime() - started) / 1_000_000);
-        } catch (Exception e) {
-            log.warn("Statistics HTTP warmup skipped after failure", e);
         }
     }
 
