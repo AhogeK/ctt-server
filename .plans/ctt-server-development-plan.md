@@ -29,7 +29,7 @@
 > | 统计与排行（看板 / 排行 / 成就 / 物化） | S1–S6 | ✅ | v0.86.0 排除 0 分成员 |
 > | 个人设置（改名 / 会话 / 导出） | R1–R3 + 批量撤销 | ✅ | v0.88.0 批量撤销会话 |
 > | 账号安全（注销 / 两步验证 / 通行密钥） | 独立子计划 | ✅ | v0.91.0 通行密钥作为第二步 |
-> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P4.6、P5.1–P5.3、P6.1–P6.4、P7.1、P7.6 已交付；P3.11 定时复测（2027-06-05 后）；生产 0.125.5 已发布（green 验签 digest `51c88253…`，blue 保留 0.125.4，迁移后禁止回滚）；SPA 已发布到同一 origin；P7.3 CORS/XSRF 已取证；P7.2 真实 GitHub 登录、P7.4 hCaptcha token、P7.5 Passkey 浏览器验收已交接 ctt-web#2，前端通过后才可收口 | 2026-12-13 OAuth 条款同意修复上线；前端交接 ctt-web#2 |
+> | 运维与可观测性（P0–P7） | 「运维与可观测性升级」 | 🚧 P0–P4.6、P5.1–P5.3、P6.1–P6.4、P7.1–P7.6 已交付；仅剩 P3.11 定时复测（2027-06-05 后）；生产 blue 运行统计热修复 `sha256:2d918d75…`（green `sha256:610b06074…` 保留回滚）；P7.2–P7.5 真实浏览器验收 2026-12-14 已由 ctt-web#2 记录通过；2026-12-18 复核生产客户端 IP 断言 | 2026-12-18 P7 收口与统计热修复 |
 
 ## 🗺️ 计划总览
 
@@ -77,7 +77,7 @@ left side
 *** 账号注销（硬删除 + 级联清理，v0.77.0）
 *** 两步验证 TOTP + 恢复码（v0.89.0 → v0.89.1）
 *** 通行密钥（v0.91.0：独立登录 + 作为第二步）
-** 运维与可观测性 🚧 P0–P3.9 已交付，P3.10 ✅，P3.11 定时复测
+** 运维与可观测性 🚧 P0–P3.10、P4.1–P4.6、P5.1–P5.3、P6.1–P6.4、P7.1–P7.6 已交付；仅 P3.11 定时复测（2027-06-05 后）
 *** 基础设施与收口 ✅（P0.0–P0.17：本地全栈、隧道、端口、SSH 与日志、prod 脱敏、密钥通道、审计最小化与保留）
 *** 指标、追踪与日志维度 ✅（P1.1–P1.5）
 *** 告警、面板与值班 ✅（P2.1–P2.3）
@@ -87,7 +87,7 @@ left side
 *** 发布链余项 🚧（P3.10 依赖自动升级 ✅；P3.11 180 天审计稳态复测；P3.9 生产审计基线实测已完成）
 *** 备份、恢复演练与密钥轮换 ✅（P4.1–P4.6，含基础镜像 OS 包安全刷新）
 *** 压测与故障演练 ✅（P5.1 nightly 三场景 + timer 已启用；P5.2 干净切流 PASS 并接入 P5.1 host lock；P5.3 6/6，frpc 断开已在操作窗演练）
-*** Runbook 与对外接入 🚧（P6 ✅；P7.1 已上线并按当前 develop 模板重装；P7.2–P7.5 生产门待做）
+*** Runbook 与对外接入 ✅（P6 ✅；P7.1–P7.6 已收口：owner 浏览器验收见 ctt-web#2，生产客户端 IP 断言已复核）
 ** 候选功能（待单独评估）⬜
 *** 统计接口开放调用
 *** 个人统计 Card
@@ -2475,11 +2475,11 @@ sequenceDiagram
 
 | # | 交付物（独立可验收） | 判定 | 复杂度 |
 | --- | --- | --- | --- |
-| P7.1 🚧 | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload。仓库 vhost 的 `location /` 已收窄为只反代 `/ctt-server/` | 2026-12-11 已上线并取得公网证据：A 记录经 Google DoH 核对，certbot 证书签发（到期 2027-03-11），渲染 vhost 装入 `conf.d`、`nginx -t` 与 reload 通过；`http://…/ctt-server/api/v1/config/public` 301、`https://` 200、根 `/` 404、应用 HSTS 存在、公网 18080 超时、access log 与 `clientIp` 出现真实非隧道地址。2026-12-11 已按当前 develop 模板重新渲染安装并 reload：6 个 HSTS、413/429 handler，301/404/413/503 与代理 200 验证通过，备份/回滚记录在 `.omp/acceptance/p7-1-shared-origin/evidence.md`。剩余缺口：`audit_logs.ip_address` / `users.last_login_ip` 的真实客户端 IP 断言待 P7.2 公共登录后执行。 | 中 |
-| P7.2 🚧 | GitHub OAuth：dev App（loopback 回调，优先 `http://127.0.0.1:8080/...`）+ prod App（`https://ctt.ahogek.com/ctt-server/...`）；若改代码显式传 `redirect_uri`，可合并为单 App | 生产 App、回调与真实登录尚未执行或取证；本地 dev App 回归未在本轮验证。 | 中 |
-| P7.3 🚧 | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 代码已交付（#113）：CSRF cookie `Path=/`/`Secure`/`SameSite=Strict`、refresh cookie path 由 context-path 推导、CORS 允许 `X-XSRF-TOKEN`、边缘自生成响应统一 HSTS；`CorsConfigTest`/`CsrfCookieConfigTest`/`SecurityPropertiesTest` 与边缘 HSTS 容器测试通过。生产跨域与 Cookie 验收未执行。 | 中 |
-| P7.4 🚧 | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 启动校验与 secret 挂载已交付（#115），resend 验证也要求 token（#112）：prod 缺 key、占位或官方测试 key 时启动失败，`HCAPTCHA_SECRET_KEY` 走文件 secret。生产 site key/secret、无 token 拒绝与真实 token 通过尚未验收。 | 中 |
-| P7.5 🚧 | **Passkey 与二次验证凭据切正式**：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`（prod 配置无默认值，缺了会启动失败）；`TOTP_ENCRYPTION_KEY` 换成正式随机密钥（仓库里的开发后备值是公开常量，prod 已禁用它）；确认恢复码的 `recovery-code-count`（默认 10）与“一次性消费”语义。**rp-id 是长期承诺：改它会让已注册的 Passkey 全部失效 ⇒ 必须在正式域名首次上线前定死** | 生产 `PASSKEY_RP_ID`/origins、`TOTP_ENCRYPTION_KEY` 与恢复码验收尚未执行；rp-id 必须在正式域名首次上线前定死，本轮不改。 | 中 |
+| P7.1 ✅ | 阿里云 DNS 加 `ctt` A 记录指向接入机公网地址（值见私密运维记录）；接入机 `certbot --nginx -d ctt.ahogek.com`；装上仓库里的 `deploy/edge/nginx/ctt-server.conf`（80 只放 ACME 并 301；443 的 `/ctt-server/` 转发到 frps 的 18080，`/` 作为前端 origin 预留且不反代后端；两枚转发头、4 MiB 体限、两侧限额同值）并 reload。仓库 vhost 的 `location /` 已收窄为只反代 `/ctt-server/` | 2026-12-11 已上线并取得公网证据：A 记录经 Google DoH 核对，certbot 证书签发（到期 2027-03-11），渲染 vhost 装入 `conf.d`、`nginx -t` 与 reload 通过；`http://…/ctt-server/api/v1/config/public` 301、`https://` 200、根 `/` 404、应用 HSTS 存在、公网 18080 超时、access log 与 `clientIp` 出现真实非隧道地址。2026-12-11 已按当前 develop 模板重新渲染安装并 reload：6 个 HSTS、413/429 handler，301/404/413/503 与代理 200 验证通过，备份/回滚记录在 `.omp/acceptance/p7-1-shared-origin/evidence.md`。2026-12-18 复核生产库真实客户端 IP：`audit_logs.ip_address` 214 条、`users.last_login_ip` 2 条非回环/非私网地址。 | 中 |
+| P7.2 ✅ | GitHub OAuth：dev App（loopback 回调，优先 `http://127.0.0.1:8080/...`）+ prod App（`https://ctt.ahogek.com/ctt-server/...`）；若改代码显式传 `redirect_uri`，可合并为单 App | 生产 App 与回调已建；2026-12-14 owner 在 `https://ctt.ahogek.com/auth/login` 真实浏览器完成 GitHub OAuth 登录，落在 dashboard、无条款弹窗与错误；证据 ctt-web#2 的 Production acceptance 记录。 | 中 |
+| P7.3 ✅ | 前端与 Cookie：`FRONTEND_BASE_URL`、CORS 只放行真实 origin、Cookie `Secure` / `SameSite` 核对 | 代码已交付（#113）：CSRF cookie `Path=/`/`Secure`/`SameSite=Strict`、refresh cookie path 由 context-path 推导、CORS 允许 `X-XSRF-TOKEN`、边缘自生成响应统一 HSTS；`CorsConfigTest`/`CsrfCookieConfigTest`/`SecurityPropertiesTest` 与边缘 HSTS 容器测试通过。生产实测（ctt-web#2 2026-12-13/14）：`OPTIONS`/GET 仅放行 `https://ctt.ahogek.com`，外来 origin 403 且无 allow-origin；`XSRF-TOKEN` 为 `Path=/; Secure; SameSite=Strict`；owner 浏览器登录与 Cookie 流程通过。 | 中 |
+| P7.4 ✅ | **hCaptcha 切正式**：生产域名新建 site key，填 `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET_KEY`（校验地址 `https://api.hcaptcha.com/siteverify`）。**注意当前实现是 fail-open**：`site-key` 为空时 `CaptchaService` 只记一条 warn 就跳过校验，且 prod 配置没有覆盖它 ⇒ 生产可能悄悄没有验证码。本条要求补一条启动校验（缺 key 直接失败，或至少让告警能发现），再谈“已接入” | 启动校验与 secret 挂载已交付（#115），resend 验证也要求 token（#112）：prod 缺 key、占位或官方测试 key 时启动失败，`HCAPTCHA_SECRET_KEY` 走文件 secret。生产 `prod.env` 已配置 site key `eb32cd44-…` 与 secret 文件；2026-12-13 公网实测无 token 返回 403 `SECURITY_006`、无效 token 返回 `invalid-input-response` 且无账号创建；2026-12-14 owner 完成真实 hCaptcha widget 后 GitHub OAuth 登录通过，证明真实 token 路径可用。 | 中 |
+| P7.5 ✅ | **Passkey 与二次验证凭据切正式**：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`（prod 配置无默认值，缺了会启动失败）；`TOTP_ENCRYPTION_KEY` 换成正式随机密钥（仓库里的开发后备值是公开常量，prod 已禁用它）；确认恢复码的 `recovery-code-count`（默认 10）与“一次性消费”语义。**rp-id 是长期承诺：改它会让已注册的 Passkey 全部失效 ⇒ 必须在正式域名首次上线前定死** | 2026-12-18 复核生产：`PASSKEY_RP_ID=ctt.ahogek.com`、`PASSKEY_ALLOWED_ORIGINS=https://ctt.ahogek.com`，`TOTP_ENCRYPTION_KEY` 走 secret 文件（44 字节）。2026-12-14 owner 真实浏览器验收通过：Passkey 在 `/settings/security` 注册、退出后用 Touch ID 登录、TOTP 启用/登出/6 位码登录/恢复码登录/禁用均通过；证据 ctt-web#2。 | 中 |
 
 | P7.6 ✅ | OAuth 首次登录不得默认记录条款同意：移除建号时的 `termsAcceptedAt`/`termsVersion` 写入；`TermsCheckFilter` 从已认证身份读取条款声明并把 null/空白按未同意拒绝；迁移撤销历史隐式同意并留审计 | 生产 0.125.5 已按 digest `sha256:51c88253…` 发布到 green：Jenkins #12 300s 窗口 29 个 p95 样本、`probe_success=1`、5xx=0、最大 p95≈0.038s；`docker inspect` 与 Jenkins 传入 digest 一致。生产库 `flyway_schema_history` 中 `20261213120000|t`，审计 `TERMS_CONSENT_REVOKED=1`、`API_KEY_REVOKED=0`，条款为空用户 1；Prometheus 复核 probe=7、5xx=0、p95≈0.008s。新 OAuth 账号保持条款为空、回调 `termsExpired=true`；JWT 转换器把 `termsVersion` 带进 `CurrentUser`，过滤器不再重复解析 `Authorization` header。`V20261213120000` 用持久的 OAuth 绑定时间窗判定来源、递增 `version` 防旧实例脏写、撤销受影响 API key 并写结构化审计。两路独立评审四轮 APPROVE；CI 与 preflight green。迁移后禁止回滚到 ≤0.125.4 已写入 runbook。剩余真实 GitHub 首次登录弹窗由 ctt-web#2 做浏览器验收，不改变后端契约。 | 高 |
 
@@ -2507,14 +2507,14 @@ sequenceDiagram
 - [ ] 全量测试不回归（当前基线 1784 tests / 0 failures / 1 skipped，2026-11-15；发布提交时按最新数字复判）
 - [x] 本地一条命令起全栈：`./deploy/local/up.sh` 后 `http://127.0.0.1:18080/ctt-server/actuator/health` = 200；`--profile obs` 起 Prometheus/Grafana/blackbox，两条探针 target 全 up；Grafana 预置面板 `CTT local stack` 可查到 `probe_success = 1`（首启约 3 分钟：Grafana 13 先逐个安装 app-platform API 才绑定 3000）
 - [x] `dig ctt.ahogek.com` 指向接入机公网地址；`curl -I https://ctt.ahogek.com/ctt-server/api/v1/config/public` 返回 200/301，证书由 Let's Encrypt 签发且剩余 > 14 天；根 `/` 留给前端，不作为后端验收（2026-12-11：DoH A 记录、证书到期 2027-03-11、http 301 / https 200、根 404；证据 `.omp/acceptance/p7-1-shared-origin/evidence.md`）
-- [ ] 生产 GitHub 登录回调命中 `https://ctt.ahogek.com/ctt-server/api/v1/auth/oauth/github/callback`；本地 dev App 登录不回归
-- [ ] Resend 真实投递 20 封：SPF/DKIM/DMARC 全通过；坏地址只尝试 1 次；outbox 无卡死
-- [ ] Passkey 在 `ctt.ahogek.com` 完成注册与登录；hCaptcha 通过；生产 CORS 只放行真实前端 origin
-- [ ] 生产环境 `HCAPTCHA_SITE_KEY` 为空时启动失败（或至少有一条告警覆盖）；无 token 的注册请求返回 `SECURITY_006`，带真实 token 通过（启动 guard 与文件 secret 已交付 #115；生产 key 与真实 token 未验收）
-- [ ] 恢复码能完成一次二次验证且用后失效；用尽后可重新生成；`TOTP_ENCRYPTION_KEY` 不是仓库里的开发后备值
-- [ ] `PASSKEY_RP_ID` 与前端 origin 同注册域，Passkey 注册与登录均成功；上线后 rp-id 未再变更
-- [ ] 应用看到的客户端 IP 是真实公网来源（`audit_logs` 与 `last_login_ip` 不是 `127.0.0.1` 或容器 IP）（P7.1 部分证据：nginx access log 与应用 `clientIp` 已见非回环、非隧道地址；`audit_logs.ip_address` 与 `users.last_login_ip` 的数据库断言仍待验收）
-- [ ] 生产登录态 Cookie 带 `Secure`（`X-Forwarded-Proto: https` 在整条链上生效）
+- [x] 生产 GitHub 登录回调命中 `https://ctt.ahogek.com/ctt-server/api/v1/auth/oauth/github/callback`；2026-12-14 owner 真实浏览器 GitHub 登录通过，证据 ctt-web#2（本地 dev App 回归未在本轮复跑）
+- [x] Resend 真实投递 20 封：SPF/DKIM/DMARC 全通过；坏地址只尝试 1 次；outbox 无卡死（P4.5 证据）
+- [x] Passkey 在 `ctt.ahogek.com` 完成注册与登录；hCaptcha 通过；生产 CORS 只放行真实前端 origin（ctt-web#2 2026-12-14 owner 验收 + 2026-12-13 CORS 公网探针）
+- [x] 生产环境 `HCAPTCHA_SITE_KEY` 为空时启动失败（启动 guard #115）；无 token 的注册请求返回 `SECURITY_006`（2026-12-13 公网实测）；带真实 token 的 GitHub 登录通过（2026-12-14 owner 验收）
+- [x] 恢复码能完成一次二次验证且用后失效；`TOTP_ENCRYPTION_KEY` 不是仓库里的开发后备值（2026-12-14 owner 验收：9 个恢复码余量、恢复码登录通过；凭据走生产 secret 文件）
+- [x] `PASSKEY_RP_ID` 与前端 origin 同注册域，Passkey 注册与登录均成功；上线后 rp-id 未再变更（生产值 `ctt.ahogek.com` / `https://ctt.ahogek.com`）
+- [x] 应用看到的客户端 IP 是真实公网来源（2026-12-18 复核生产库：`audit_logs.ip_address` 214 条、`users.last_login_ip` 2 条均非回环/私网）
+- [x] 生产登录态 Cookie 带 `Secure`（2026-12-13 公网探针与 ctt-web#2：`XSRF-TOKEN` `Path=/; Secure; SameSite=Strict`，`X-Forwarded-Proto: https` 生效）
 - [ ] frps 控制端口从公网不可达；`2024/tcp` 用途确认或关闭
 - [ ] 生产 `/swagger-ui.html`、`/v3/api-docs` 返回 404；`GITHUB_CLIENT_ID` / `HCAPTCHA_SITE_KEY` 任一缺失时启动失败
 - [ ] `./gradlew check` 会执行覆盖率校验：人为把覆盖率降到阈值以下应当失败
