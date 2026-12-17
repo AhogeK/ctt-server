@@ -34,9 +34,11 @@ public class StatsWarmup {
     private static final ZoneOffset ZONE = ZoneOffset.ofHours(8);
 
     private final LanguageVocabulary languageVocabulary;
+    private final StatsSessionLoader sessionLoader;
 
-    public StatsWarmup(LanguageVocabulary languageVocabulary) {
+    public StatsWarmup(LanguageVocabulary languageVocabulary, StatsSessionLoader sessionLoader) {
         this.languageVocabulary = languageVocabulary;
+        this.sessionLoader = sessionLoader;
     }
 
     @PostConstruct
@@ -56,6 +58,7 @@ public class StatsWarmup {
             StatsCalculator.hourlySecondsByDay(sessions, ZONE, null, null);
             StatsCalculator.weekHourDistribution(sessions, ZONE, null, null);
             StatsCalculator.activeYearMonths(sessions, ZONE);
+            sessionLoader.warmMapping();
             log.info(
                     "Warmed statistics calculators with {} synthetic sessions in {} ms",
                     SESSION_COUNT,

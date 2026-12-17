@@ -86,6 +86,26 @@ public class StatsSessionLoader {
                 sql, (rs, rowNum) -> mapRow(rs), userId, ideName, userId, ideName);
     }
 
+    /**
+     * Warms the JDBC row mapper with synthetic rows during production startup. The query has the
+     * same column shape and row count as a large account but does not touch any user data.
+     */
+    void warmMapping() {
+        String sql =
+                """
+                SELECT gen_random_uuid() AS id,
+                       gen_random_uuid() AS session_uuid,
+                       'project' AS project_name,
+                       'Java' AS language,
+                       now() - (i || ' minutes')::interval AS start_time,
+                       now() AS end_time,
+                       NULL::uuid AS origin_device_id,
+                       'IntelliJ IDEA' AS ide_name
+                FROM generate_series(1, 22000) AS s(i)
+                """;
+        jdbcTemplate.query(sql, (rs, rowNum) -> mapRow(rs));
+    }
+
     private static CodingSession mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         CodingSession session = new CodingSession();
         session.setId(rs.getObject("id", UUID.class));
