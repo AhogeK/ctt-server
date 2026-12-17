@@ -15,6 +15,7 @@ import com.ahogek.cttserver.device.repository.DeviceRepository;
 import com.ahogek.cttserver.leaderboard.service.LeaderboardRecomputeQueue;
 import com.ahogek.cttserver.stats.achievement.service.AchievementService;
 import com.ahogek.cttserver.stats.materialization.service.DailyStatsMaterializer;
+import com.ahogek.cttserver.stats.service.StatsResponseCache;
 import com.ahogek.cttserver.sync.dto.SyncPushResponse;
 import com.ahogek.cttserver.sync.dto.SyncSessionDto;
 import com.ahogek.cttserver.sync.entity.CodingSession;
@@ -28,6 +29,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -65,6 +68,7 @@ public class SyncPushService {
     private final LeaderboardRecomputeQueue leaderboardQueue;
     private final DailyStatsMaterializer dailyStatsMaterializer;
     private final AchievementService achievementService;
+    private final StatsResponseCache statsResponseCache;
     private final BusinessMetrics metrics;
 
     public SyncPushService(
@@ -76,6 +80,7 @@ public class SyncPushService {
             LeaderboardRecomputeQueue leaderboardQueue,
             DailyStatsMaterializer dailyStatsMaterializer,
             AchievementService achievementService,
+            StatsResponseCache statsResponseCache,
             BusinessMetrics metrics) {
         this.codingSessionRepository = codingSessionRepository;
         this.sessionChangeRepository = sessionChangeRepository;
@@ -85,6 +90,7 @@ public class SyncPushService {
         this.leaderboardQueue = leaderboardQueue;
         this.dailyStatsMaterializer = dailyStatsMaterializer;
         this.achievementService = achievementService;
+        this.statsResponseCache = statsResponseCache;
         this.metrics = metrics;
     }
 
@@ -116,6 +122,7 @@ public class SyncPushService {
             updateMaterializedStats(userId, sessions);
             achievementService.evictCache(userId);
             leaderboardQueue.markDirty(userId);
+            evictStatsCacheAfterCommit(userId);
             metrics.recordSync(
                     SyncOperation.PUSH,
                     outcome.conflict() ? SyncOutcome.CONFLICT : SyncOutcome.SUCCESS,
@@ -135,6 +142,23 @@ public class SyncPushService {
                     deviceId.toString(),
                     errorCodeName(e));
             throw e;
+        }
+    }
+
+    private void evictStatsCacheAfterCommit(UUID userId) {
+        if (statsResponseCache == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            statsResponseCache.evict(userId);
+                        }
+                    });
+        } else {
+            statsResponseCache.evict(userId);
         }
     }
 

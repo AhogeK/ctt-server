@@ -112,6 +112,7 @@ public class StatsService {
      * @return the summary in seconds
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public StatsSummaryResponse summary(UUID userId, ZoneOffset zone, SessionFilter filter) {
         if (!canUseMaterializedDays(userId, zone, filter)) {
             return liveSummary(userId, zone, filter);
@@ -254,6 +255,7 @@ public class StatsService {
      * @return daily points in date order
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public HeatmapResponse heatmap(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (canUseMaterializedDays(userId, zone, filter)) {
@@ -288,6 +290,7 @@ public class StatsService {
      * @return streak lengths
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public StreakStatsResponse streaks(UUID userId, ZoneOffset zone, SessionFilter filter) {
         if (!canUseMaterializedDays(userId, zone, filter)) {
             StatsCalculator.Streaks streaks =
@@ -359,6 +362,7 @@ public class StatsService {
      * @return buckets ordered by duration descending
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public DistributionResponse distribution(
             UUID userId,
             ZoneOffset zone,
@@ -403,6 +407,7 @@ public class StatsService {
      * @return per-hour averages and the active-day denominator within the window
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public HourlyDistributionResponse hourly(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -433,6 +438,7 @@ public class StatsService {
      * @return active days (at most the 31 most recent) plus the window's active-day count
      * @throws ValidationException when {@code end} precedes {@code start}
      */
+    @StatsCached
     public HourlyDaysResponse hourlyDays(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -466,6 +472,7 @@ public class StatsService {
      * @return exercised weekday-hour cells with per-weekday day-count denominators
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public WeekHourDistributionResponse weekHour(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -494,6 +501,7 @@ public class StatsService {
      * @return recent sessions
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<RecentSessionResponse> recent(UUID userId, int limit, SessionFilter filter) {
         return sessionsOf(userId, filter).stream()
                 .sorted(Comparator.comparing(CodingSession::getStartTime).reversed())
@@ -586,6 +594,7 @@ public class StatsService {
      * @return years with coding activity, descending
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<Integer> heatmapYears(UUID userId, ZoneOffset zone) {
         return activeYearMonths(userId, zone).stream()
                 .map(YearMonth::getYear)
@@ -607,6 +616,7 @@ public class StatsService {
      * @return {@code yyyy-MM} labels in descending order
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<String> heatmapMonths(UUID userId, ZoneOffset zone) {
         return activeYearMonths(userId, zone).stream().map(YearMonth::toString).toList();
     }
@@ -646,6 +656,7 @@ public class StatsService {
      * @param userId the owning user
      * @return distinct IDE names, sorted
      */
+    @StatsCached
     public List<String> ideFilters(UUID userId) {
         Stream<String> registered =
                 deviceRepository.findByUserIdOrderByLastSeenAtDesc(userId).stream()
