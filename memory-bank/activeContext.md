@@ -1,5 +1,6 @@
 # Active Context
 
+- [2026-12-18] - 主工作树切分支事故：处理生产统计延迟时把主工作树从 `develop` 切到 `fix/stats-large-dataset` 并在主工作树提交、构建、部署，违反 AGENTS §2 的「主 agent 留 develop、实现走 worktree」边界。已把分支移入 `.worktrees/stats-large-dataset` 并把主工作树切回 `develop`；AGENTS §2 增加主工作树留在 `develop` 的机械约束，`scripts/check-worktree.sh` 接入 pre-commit 与 preflight，全局 `~/.omp/agent/AGENTS.md` §2/§6 同步「implementation branch including one-commit hotfix belongs in worktree」。原因是规则虽存在但仅靠记忆执行，紧急修复时被绕过；此后主工作树离开 `develop` 的提交/门禁将直接失败，不再依赖自觉。
 - [2026-12-17] - 发布 v0.125.10 + 自动部署钩子：`v0.125.10` 已打 annotated tag 并推送，Publish run `49877283135` success（signed digest `sha256:e3f996…`），GitHub Release 已创建；`publish.yml` 新增 tag-only `deploy` job，发布验签后调用 Jenkins `ctt-server-prod`（需 repo secrets `JENKINS_URL`/`JENKINS_USER`/`JENKINS_API_TOKEN`，缺失则失败）；生产仍为 0.125.5 green（blue 0.125.4），尚未切到 0.125.10。
 - [2026-12-17] - 阶段 release 门禁补口：核对确认 `master` 为 0.125.10，但 git tag 仅到 `v0.125.4`（`v0.125.2`/`v0.125.4`），GitHub Release 为 0；`v0.125.5`–`v0.125.10` 未打 tag/未发 Release。AGENTS §6 已加入阶段完成 release 门禁（exact master annotated tag `v<appVersion>` + GitHub Release，tag 触发 publish.yml；历史缺失不伪造）；实际补发待确认版本与发布窗口。
 - [2026-12-15] - AGENTS 公共规则提取（AI-only）：把多 agent 并发/直接通信、worktree 生命周期、PR/issue 文本规范、证据与评审收敛、语言边界、资源清理、生产副作用边界等通用规则重构进 `~/.omp/agent/AGENTS.md`（全局瘦身并明确项目可显式覆盖）；ctt-server 保留项目边界，仅修正 §3 PR 交互行损坏并补充全局指针。

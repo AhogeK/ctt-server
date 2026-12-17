@@ -6,6 +6,7 @@
 # it stays scoped on its own.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+./scripts/check-worktree.sh
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 ./scripts/check-deployment-facts.sh --staged || exit 1
 printf '%s\n' "$staged" | grep -Eq '(^src/|\.kts$|^gradle/|^gradle\.properties$|^Dockerfile$|^\.dockerignore$|^\.github/scripts/)' ||

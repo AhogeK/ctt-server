@@ -45,6 +45,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+./scripts/check-worktree.sh
 
 # Where the warm build keeps its caches; the cold step borrows only its Gradle
 # distribution from here.
