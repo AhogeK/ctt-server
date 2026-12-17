@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -47,6 +48,29 @@ public class StatsSessionLoader {
                 (rs, rowNum) -> mapRow(rs),
                 userId,
                 deviceId);
+    }
+
+    /** Loads the most recent live sessions without loading the full history. */
+    public List<CodingSession> loadRecent(UUID userId, int limit, UUID deviceId, String ideName) {
+        StringBuilder sql = new StringBuilder(BASE_SELECT);
+        List<Object> args = new ArrayList<>();
+        args.add(userId);
+        if (deviceId != null) {
+            sql.append(" AND origin_device_id = ?");
+            args.add(deviceId);
+        }
+        if (ideName != null) {
+            sql.append(
+                    " AND (ide_name = ? OR (ide_name IS NULL AND origin_device_id IN "
+                            + "(SELECT id FROM devices WHERE user_id = ? AND ide_name = ?)))");
+            args.add(ideName);
+            args.add(userId);
+            args.add(ideName);
+        }
+        sql.append(" ORDER BY start_time DESC LIMIT ?");
+        args.add(limit);
+        return jdbcTemplate.query(
+                sql.toString(), (rs, rowNum) -> mapRow(rs), args.toArray(new Object[0]));
     }
 
     /**

@@ -503,6 +503,25 @@ public class StatsService {
     @Transactional(readOnly = true)
     @StatsCached
     public List<RecentSessionResponse> recent(UUID userId, int limit, SessionFilter filter) {
+        if (sessionLoader != null) {
+            List<CodingSession> sessions;
+            if (filter == null) {
+                sessions = sessionLoader.loadRecent(userId, limit, null, null);
+            } else if (filter.deviceId() != null) {
+                requireOwnedDevice(userId, filter.deviceId());
+                sessions = sessionLoader.loadRecent(userId, limit, filter.deviceId(), null);
+            } else if (filter.ideName() != null) {
+                sessions = sessionLoader.loadRecent(userId, limit, null, filter.ideName());
+                if (sessions.isEmpty() && !anyDeviceCarriesIde(userId, filter.ideName())) {
+                    throw new NotFoundException(
+                            ErrorCode.COMMON_002,
+                            "No session or device registered for IDE: " + filter.ideName());
+                }
+            } else {
+                sessions = sessionLoader.loadRecent(userId, limit, null, null);
+            }
+            return sessions.stream().map(this::toRecentSession).toList();
+        }
         return sessionsOf(userId, filter).stream()
                 .sorted(Comparator.comparing(CodingSession::getStartTime).reversed())
                 .limit(limit)
