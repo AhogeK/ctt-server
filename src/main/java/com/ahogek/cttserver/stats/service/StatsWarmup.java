@@ -7,9 +7,22 @@ import jakarta.annotation.PostConstruct;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -27,18 +40,47 @@ import java.util.UUID;
  */
 @Component
 @Profile("prod")
-public class StatsWarmup {
+public class StatsWarmup implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(StatsWarmup.class);
     private static final int SESSION_COUNT = 22_000;
     private static final ZoneOffset ZONE = ZoneOffset.ofHours(8);
 
+    private static final String[] STATS_PATHS = {
+        "/api/v1/stats/summary?timezoneOffset=480",
+        "/api/v1/stats/heatmap?timezoneOffset=480&start=2025-12-18&end=2026-12-18",
+        "/api/v1/stats/streaks?timezoneOffset=480",
+        "/api/v1/stats/distribution?type=LANGUAGES&timezoneOffset=480",
+        "/api/v1/stats/distribution?type=PROJECTS&timezoneOffset=480",
+        "/api/v1/stats/distribution?type=TIME_OF_DAY&timezoneOffset=480",
+        "/api/v1/stats/hourly?timezoneOffset=480",
+        "/api/v1/stats/hourly-days?timezoneOffset=480",
+        "/api/v1/stats/week-hour?timezoneOffset=480",
+        "/api/v1/stats/recent?limit=20",
+        "/api/v1/stats/heatmap-years?timezoneOffset=480",
+        "/api/v1/stats/heatmap-months?timezoneOffset=480"
+    };
+
     private final LanguageVocabulary languageVocabulary;
     private final StatsSessionLoader sessionLoader;
+    private final JwtEncoder jwtEncoder;
+    private final StatsResponseCache statsResponseCache;
+    private final int serverPort;
+    private final String contextPath;
 
-    public StatsWarmup(LanguageVocabulary languageVocabulary, StatsSessionLoader sessionLoader) {
+    public StatsWarmup(
+            LanguageVocabulary languageVocabulary,
+            StatsSessionLoader sessionLoader,
+            JwtEncoder jwtEncoder,
+            StatsResponseCache statsResponseCache,
+            @Value("${server.port:8080}") int serverPort,
+            @Value("${server.servlet.context-path:}") String contextPath) {
         this.languageVocabulary = languageVocabulary;
         this.sessionLoader = sessionLoader;
+        this.jwtEncoder = jwtEncoder;
+        this.statsResponseCache = statsResponseCache;
+        this.serverPort = serverPort;
+        this.contextPath = contextPath == null ? "" : contextPath;
     }
 
     @PostConstruct
@@ -67,6 +109,65 @@ public class StatsWarmup {
             // Warmup is an optimization; it must never prevent the service from starting.
             log.warn("Statistics warmup skipped after failure", e);
         }
+    }
+
+    @Override
+    public void run(ApplicationArguments args) {
+        warmHttpPath();
+    }
+
+    private void warmHttpPath() {
+        UUID warmupUser = UUID.randomUUID();
+        try {
+            long started = System.nanoTime();
+            String token = warmToken(warmupUser);
+            HttpClient client =
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+            int ok = 0;
+            for (String path : STATS_PATHS) {
+                HttpRequest request =
+                        HttpRequest.newBuilder(
+                                        URI.create(
+                                                "http://127.0.0.1:"
+                                                        + serverPort
+                                                        + contextPath
+                                                        + path))
+                                .header("Authorization", "Bearer " + token)
+                                .timeout(Duration.ofSeconds(10))
+                                .GET()
+                                .build();
+                HttpResponse<Void> response =
+                        client.send(request, HttpResponse.BodyHandlers.discarding());
+                if (response.statusCode() == 200) {
+                    ok++;
+                }
+            }
+            statsResponseCache.evict(warmupUser);
+            log.info(
+                    "Warmed statistics HTTP path: {}/{} probes in {} ms",
+                    ok,
+                    STATS_PATHS.length,
+                    (System.nanoTime() - started) / 1_000_000);
+        } catch (Exception e) {
+            log.warn("Statistics HTTP warmup skipped after failure", e);
+        }
+    }
+
+    private String warmToken(UUID userId) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims =
+                JwtClaimsSet.builder()
+                        .issuer("ctt-identity-provider")
+                        .issuedAt(now)
+                        .expiresAt(now.plusSeconds(120))
+                        .subject(userId.toString())
+                        .claim("email", "warmup@internal.invalid")
+                        .claim("status", "ACTIVE")
+                        .claim("authorities", "ROLE_USER")
+                        .claim("termsVersion", "1.0.0")
+                        .build();
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
     }
 
     private static List<CodingSession> syntheticSessions() {
