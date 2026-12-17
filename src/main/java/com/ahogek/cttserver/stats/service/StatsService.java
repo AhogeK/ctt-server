@@ -28,6 +28,7 @@ import com.ahogek.cttserver.stats.materialization.service.DailyStatsMaterializer
 import com.ahogek.cttserver.sync.entity.CodingSession;
 import com.ahogek.cttserver.sync.repository.CodingSessionRepository;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,18 +66,41 @@ public class StatsService {
     private final DailyStatsMaterializer dailyStatsMaterializer;
     private final DeviceRepository deviceRepository;
     private final LanguageVocabulary languageVocabulary;
+    private final StatsSessionLoader sessionLoader;
 
+    @Autowired
     public StatsService(
             CodingSessionRepository codingSessionRepository,
             DailyStatsRepository dailyStatsRepository,
             DailyStatsMaterializer dailyStatsMaterializer,
             DeviceRepository deviceRepository,
-            LanguageVocabulary languageVocabulary) {
+            LanguageVocabulary languageVocabulary,
+            StatsSessionLoader sessionLoader) {
         this.codingSessionRepository = codingSessionRepository;
         this.dailyStatsRepository = dailyStatsRepository;
         this.dailyStatsMaterializer = dailyStatsMaterializer;
         this.deviceRepository = deviceRepository;
         this.languageVocabulary = languageVocabulary;
+        this.sessionLoader = sessionLoader;
+    }
+
+    /**
+     * Creates the service without the JDBC read model. Kept for unit tests that exercise the
+     * repository-backed path.
+     */
+    StatsService(
+            CodingSessionRepository codingSessionRepository,
+            DailyStatsRepository dailyStatsRepository,
+            DailyStatsMaterializer dailyStatsMaterializer,
+            DeviceRepository deviceRepository,
+            LanguageVocabulary languageVocabulary) {
+        this(
+                codingSessionRepository,
+                dailyStatsRepository,
+                dailyStatsMaterializer,
+                deviceRepository,
+                languageVocabulary,
+                null);
     }
 
     /**
@@ -88,6 +112,7 @@ public class StatsService {
      * @return the summary in seconds
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public StatsSummaryResponse summary(UUID userId, ZoneOffset zone, SessionFilter filter) {
         if (!canUseMaterializedDays(userId, zone, filter)) {
             return liveSummary(userId, zone, filter);
@@ -230,6 +255,7 @@ public class StatsService {
      * @return daily points in date order
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public HeatmapResponse heatmap(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (canUseMaterializedDays(userId, zone, filter)) {
@@ -264,6 +290,7 @@ public class StatsService {
      * @return streak lengths
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public StreakStatsResponse streaks(UUID userId, ZoneOffset zone, SessionFilter filter) {
         if (!canUseMaterializedDays(userId, zone, filter)) {
             StatsCalculator.Streaks streaks =
@@ -335,6 +362,7 @@ public class StatsService {
      * @return buckets ordered by duration descending
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public DistributionResponse distribution(
             UUID userId,
             ZoneOffset zone,
@@ -379,6 +407,7 @@ public class StatsService {
      * @return per-hour averages and the active-day denominator within the window
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public HourlyDistributionResponse hourly(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -409,6 +438,7 @@ public class StatsService {
      * @return active days (at most the 31 most recent) plus the window's active-day count
      * @throws ValidationException when {@code end} precedes {@code start}
      */
+    @StatsCached
     public HourlyDaysResponse hourlyDays(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -442,6 +472,7 @@ public class StatsService {
      * @return exercised weekday-hour cells with per-weekday day-count denominators
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public WeekHourDistributionResponse weekHour(
             UUID userId, ZoneOffset zone, LocalDate start, LocalDate end, SessionFilter filter) {
         if (start != null && end != null && end.isBefore(start)) {
@@ -470,7 +501,27 @@ public class StatsService {
      * @return recent sessions
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<RecentSessionResponse> recent(UUID userId, int limit, SessionFilter filter) {
+        if (sessionLoader != null) {
+            List<CodingSession> sessions;
+            if (filter == null) {
+                sessions = sessionLoader.loadRecent(userId, limit, null, null);
+            } else if (filter.deviceId() != null) {
+                requireOwnedDevice(userId, filter.deviceId());
+                sessions = sessionLoader.loadRecent(userId, limit, filter.deviceId(), null);
+            } else if (filter.ideName() != null) {
+                sessions = sessionLoader.loadRecent(userId, limit, null, filter.ideName());
+                if (sessions.isEmpty() && !anyDeviceCarriesIde(userId, filter.ideName())) {
+                    throw new NotFoundException(
+                            ErrorCode.COMMON_002,
+                            "No session or device registered for IDE: " + filter.ideName());
+                }
+            } else {
+                sessions = sessionLoader.loadRecent(userId, limit, null, null);
+            }
+            return sessions.stream().map(this::toRecentSession).toList();
+        }
         return sessionsOf(userId, filter).stream()
                 .sorted(Comparator.comparing(CodingSession::getStartTime).reversed())
                 .limit(limit)
@@ -498,17 +549,23 @@ public class StatsService {
 
     private List<CodingSession> sessionsOf(UUID userId, SessionFilter filter) {
         if (filter == null) {
-            return codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
+            return sessionLoader != null
+                    ? sessionLoader.loadLive(userId)
+                    : codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
         }
         if (filter.deviceId() != null) {
             requireOwnedDevice(userId, filter.deviceId());
-            return codingSessionRepository.findAllByUserIdAndOriginDeviceIdAndIsDeletedFalse(
-                    userId, filter.deviceId());
+            return sessionLoader != null
+                    ? sessionLoader.loadLiveByDevice(userId, filter.deviceId())
+                    : codingSessionRepository.findAllByUserIdAndOriginDeviceIdAndIsDeletedFalse(
+                            userId, filter.deviceId());
         }
         if (filter.ideName() != null) {
             return sessionsOfIde(userId, filter.ideName());
         }
-        return codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
+        return sessionLoader != null
+                ? sessionLoader.loadLive(userId)
+                : codingSessionRepository.findAllByUserIdAndIsDeletedFalse(userId);
     }
 
     /**
@@ -529,7 +586,9 @@ public class StatsService {
      */
     private List<CodingSession> sessionsOfIde(UUID userId, String ideName) {
         List<CodingSession> sessions =
-                codingSessionRepository.findLiveByUserIdAndIdeName(userId, ideName);
+                sessionLoader != null
+                        ? sessionLoader.loadLiveByIde(userId, ideName)
+                        : codingSessionRepository.findLiveByUserIdAndIdeName(userId, ideName);
         if (sessions.isEmpty() && !anyDeviceCarriesIde(userId, ideName)) {
             throw new NotFoundException(
                     ErrorCode.COMMON_002, "No session or device registered for IDE: " + ideName);
@@ -554,6 +613,7 @@ public class StatsService {
      * @return years with coding activity, descending
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<Integer> heatmapYears(UUID userId, ZoneOffset zone) {
         return activeYearMonths(userId, zone).stream()
                 .map(YearMonth::getYear)
@@ -575,6 +635,7 @@ public class StatsService {
      * @return {@code yyyy-MM} labels in descending order
      */
     @Transactional(readOnly = true)
+    @StatsCached
     public List<String> heatmapMonths(UUID userId, ZoneOffset zone) {
         return activeYearMonths(userId, zone).stream().map(YearMonth::toString).toList();
     }
@@ -614,6 +675,7 @@ public class StatsService {
      * @param userId the owning user
      * @return distinct IDE names, sorted
      */
+    @StatsCached
     public List<String> ideFilters(UUID userId) {
         Stream<String> registered =
                 deviceRepository.findByUserIdOrderByLastSeenAtDesc(userId).stream()

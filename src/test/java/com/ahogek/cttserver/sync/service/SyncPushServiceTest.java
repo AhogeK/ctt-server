@@ -11,6 +11,7 @@ import com.ahogek.cttserver.device.repository.DeviceRepository;
 import com.ahogek.cttserver.leaderboard.service.LeaderboardRecomputeQueue;
 import com.ahogek.cttserver.stats.achievement.service.AchievementService;
 import com.ahogek.cttserver.stats.materialization.service.DailyStatsMaterializer;
+import com.ahogek.cttserver.stats.service.StatsResponseCache;
 import com.ahogek.cttserver.sync.dto.SyncPushResponse;
 import com.ahogek.cttserver.sync.dto.SyncSessionDto;
 import com.ahogek.cttserver.sync.entity.CodingSession;
@@ -62,6 +63,7 @@ class SyncPushServiceTest {
     @Mock private DailyStatsMaterializer dailyStatsMaterializer;
 
     @Mock private AchievementService achievementService;
+    @Mock private StatsResponseCache statsResponseCache;
 
     private SyncPushService service;
     private SimpleMeterRegistry registry;
@@ -82,6 +84,7 @@ class SyncPushServiceTest {
                         leaderboardQueue,
                         dailyStatsMaterializer,
                         achievementService,
+                        statsResponseCache,
                         metrics);
         when(deviceRepository.findByIdAndUserId(deviceId, userId))
                 .thenReturn(Optional.of(new Device()));
