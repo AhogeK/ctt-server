@@ -3014,7 +3014,7 @@ sequenceDiagram
 | 不变量 | access token 在 15 分钟窗口内仍有效（自包含凭据的既有取舍）；refresh 立即失效 |
 | 验证 | 集成用例覆盖：本人注销成功、API key 调用被拒、他人数据不受影响、排行榜成员被移除 |
 
-### 服务条款 1.1.0：覆盖 VS Code 扩展与第三方条款收窄（2026-12-20，v0.126.0）
+### 服务条款 1.1.0：覆盖 VS Code 扩展与第三方条款收窄（2026-12-20，v0.126.1）
 
 > 来源：ctt-web 交接（issue #174 / PR #175，2026-12-20）。后端拥有 `termsVersion`，本次不做数据库迁移。
 
@@ -3024,5 +3024,5 @@ sequenceDiagram
 | 客户端范围 | 共享术语 "Editor Plugin" 明确覆盖 JetBrains IDE 插件与 VS Code 扩展；第三方条款按客户端拆分——JetBrains 条款仅适用于 JetBrains 插件，VS Code 扩展适用 Microsoft / Visual Studio Marketplace 条款 |
 | 过渡 | 既有 `AUTH_019` / `termsExpired` 流程要求旧版本用户重新接受；不修改历史数据，不伪造用户同意；条款正文 en / zh-Hans 两份由 ctt-web 按新版本同批镜像 |
 | 实现 | `terms version +1`：`application.yaml`、`TermsProperties` 默认值/OpenAPI 示例、`StatsWarmup` 临时 JWT、全量集成测试请求版本；文档 `docs/security-architecture.md` 与 `docs/developer-handbook.md` 记录客户端范围 |
-| 验证 | `TermsAcceptanceIntegrationTest` 2 个新增用例（public config 返回 `1.1.0`；`1.0.0` 注册返回 `USER_008`）通过；全量 `./gradlew build` BUILD SUCCESSFUL 3m50s |
+| 验证 | `TermsAcceptanceIntegrationTest` 2 个新增用例（public config 返回 `1.1.0`；`1.0.0` 注册返回 `USER_008`）通过；全量 `./gradlew build` BUILD SUCCESSFUL 3m50s。v0.126.1 修正迁移共存演练：旧版本以 `1.0.0` 建号后，新版本按 `AUTH_019` 拒绝 `/users/me` 属预期，演练先 `POST /api/v1/auth/terms/accept` 再验证 `/users/me` 与 sessions；实跑 `DRILL: green`（0.125.11 与工作树共存，15→15 migrations） |
 | 边界 | 服务端不保存条款正文；ctt-web 的 `terms-en.ts` / `terms-zh.ts` 更新、`lastUpdated` 与 `version` 镜像属于前端发布交接；旧版 API key 是否需随条款版本失效不在本次交接范围，既有 API key 不因版本号变化自动撤销 |
