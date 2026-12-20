@@ -1048,7 +1048,7 @@ Both endpoints use `@AuthenticationPrincipal CurrentUser` for user identity extr
 
 ### Overview
 
-Users must accept the current terms version before accessing protected endpoints. The accepted version is tracked in the JWT, and a filter validates it on each request.
+ Users must accept the current terms version before accessing protected endpoints. The accepted version is tracked in the JWT, and a filter validates it on each request. The current version is server-owned; version 1.1.0 covers both the JetBrains plugin and the VS Code extension under the shared "Editor Plugin" definition, with third-party terms kept provider-specific.
 
 ### Architecture
 

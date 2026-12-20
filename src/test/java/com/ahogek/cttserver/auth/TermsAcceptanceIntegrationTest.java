@@ -60,8 +60,12 @@ class TermsAcceptanceIntegrationTest {
     }
 
     private String registerRequestJson(String email) throws Exception {
+        return registerRequestJson(email, "1.1.0");
+    }
+
+    private String registerRequestJson(String email, String termsVersion) throws Exception {
         UserRegisterRequest request =
-                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.0.0", null);
+                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, termsVersion, null);
         return objectMapper.writeValueAsString(request);
     }
 
@@ -187,7 +191,7 @@ class TermsAcceptanceIntegrationTest {
             assertThat(newRefreshToken).isNotBlank();
 
             // Step 6: Verify terms version updated in DB
-            assertThat(getTermsVersion(email)).isEqualTo("1.0.0");
+            assertThat(getTermsVersion(email)).isEqualTo("1.1.0");
 
             // Step 7: Verify new tokens work for protected endpoints
             assertThat(
@@ -196,6 +200,36 @@ class TermsAcceptanceIntegrationTest {
                                     .with(csrf())
                                     .header("Authorization", "Bearer " + newAccessToken))
                     .hasStatus(200);
+        }
+    }
+
+    @Nested
+    @DisplayName("Public Configuration and Version Gate")
+    class PublicConfigAndVersionGate {
+
+        @Test
+        @DisplayName("Should expose server-owned terms version on public config")
+        void shouldExposeTermsVersion_onPublicConfig() {
+            assertThat(mvc.get().uri("/api/v1/config/public"))
+                    .hasStatusOk()
+                    .bodyJson()
+                    .extractingPath("$.data.termsVersion")
+                    .isEqualTo("1.1.0");
+        }
+
+        @Test
+        @DisplayName("Should reject registration with the superseded terms version")
+        void shouldRejectRegistration_whenTermsVersionIsOutdated() throws Exception {
+            assertThat(
+                            mvc.post()
+                                    .uri("/api/v1/auth/register")
+                                    .with(csrf())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(registerRequestJson(uniqueEmail(), "1.0.0")))
+                    .hasStatus(400)
+                    .bodyJson()
+                    .extractingPath("$.code")
+                    .isEqualTo("USER_008");
         }
     }
 

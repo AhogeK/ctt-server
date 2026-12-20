@@ -291,6 +291,16 @@ failed_migrations=$(docker exec "$db" psql -U postgres -d ctt_drill -tAc \
 printf '== new version applied %s → %s migration(s)\n' "$migrations_before" "$migrations_after"
 
 new_token=$(login "$new_port" "login on the new version") || fail "login on the new version" "$tmp/body.json"
+new_terms=$(curl -sf "http://127.0.0.1:$new_port/ctt-server/api/v1/config/public" | jq -r '.data.termsVersion // empty')
+[ -n "$new_terms" ] || fail "new version does not serve /api/v1/config/public" "$tmp/new.log"
+if [ "$new_terms" != "$terms" ]; then
+  printf '== accept terms %s on the new version\n' "$new_terms"
+  request 200 "new version: accept changed terms" -X POST \
+    "http://127.0.0.1:$new_port/ctt-server/api/v1/auth/terms/accept" \
+    -H "Authorization: Bearer $new_token" || fail "new version cannot accept changed terms" "$tmp/body.json"
+  new_token=$(jq -r '.data.accessToken // empty' "$tmp/body.json")
+  [ -n "$new_token" ] || fail "new version returned no access token after terms acceptance" "$tmp/body.json"
+fi
 request 200 "new version: /users/me" "http://127.0.0.1:$new_port/ctt-server/api/v1/users/me" \
   -H "Authorization: Bearer $new_token" || fail "new version cannot read the user the old version created" "$tmp/body.json"
 request 200 "new version: /users/me/sessions" "http://127.0.0.1:$new_port/ctt-server/api/v1/users/me/sessions" \

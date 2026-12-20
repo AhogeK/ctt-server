@@ -1,6 +1,7 @@
 package com.ahogek.cttserver.stats.service;
 
 import com.ahogek.cttserver.auth.infrastructure.security.JwtToCurrentUserConverter;
+import com.ahogek.cttserver.common.config.properties.TermsProperties;
 import com.ahogek.cttserver.language.LanguageVocabulary;
 import com.ahogek.cttserver.stats.enums.DistributionType;
 import com.ahogek.cttserver.sync.entity.CodingSession;
@@ -51,6 +52,7 @@ public class StatsWarmup implements ApplicationRunner {
     private final JwtDecoder jwtDecoder;
     private final JwtToCurrentUserConverter jwtToCurrentUserConverter;
     private final StatsResponseCache statsResponseCache;
+    private final TermsProperties termsProperties;
 
     public StatsWarmup(
             LanguageVocabulary languageVocabulary,
@@ -59,7 +61,8 @@ public class StatsWarmup implements ApplicationRunner {
             JwtEncoder jwtEncoder,
             JwtDecoder jwtDecoder,
             JwtToCurrentUserConverter jwtToCurrentUserConverter,
-            StatsResponseCache statsResponseCache) {
+            StatsResponseCache statsResponseCache,
+            TermsProperties termsProperties) {
         this.languageVocabulary = languageVocabulary;
         this.sessionLoader = sessionLoader;
         this.statsService = statsService;
@@ -67,6 +70,7 @@ public class StatsWarmup implements ApplicationRunner {
         this.jwtDecoder = jwtDecoder;
         this.jwtToCurrentUserConverter = jwtToCurrentUserConverter;
         this.statsResponseCache = statsResponseCache;
+        this.termsProperties = termsProperties;
     }
 
     @PostConstruct
@@ -139,7 +143,7 @@ public class StatsWarmup implements ApplicationRunner {
                         .claim("email", "warmup@internal.invalid")
                         .claim("status", "ACTIVE")
                         .claim("authorities", "ROLE_USER")
-                        .claim("termsVersion", "1.0.0")
+                        .claim("termsVersion", termsProperties.currentVersion())
                         .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
