@@ -69,7 +69,7 @@ public final class UserFixtures {
             "$2a$04$NxRH7YlWJkq8Q8ZyFJxJlO8ZqHbGmHvJ7kH9TqVyC8Iz6HJKvMzK.";
 
     /** Terms version used by the test profile; fixtures accept it unless a test opts out. */
-    public static final String DEFAULT_TERMS_VERSION = "1.0.0";
+    public static final String DEFAULT_TERMS_VERSION = "1.1.0";
 
     private UserFixtures() {}
 

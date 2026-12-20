@@ -120,7 +120,7 @@ class ApiKeyScopeIntegrationTest {
 
     private String registerRequestJson(String email) throws Exception {
         UserRegisterRequest request =
-                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.0.0", null);
+                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.1.0", null);
         return objectMapper.writeValueAsString(request);
     }
 

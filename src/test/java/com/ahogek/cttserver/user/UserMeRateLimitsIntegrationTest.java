@@ -186,7 +186,7 @@ class UserMeRateLimitsIntegrationTest {
 
     private String registerVerifyAndLogin(String email) throws Exception {
         UserRegisterRequest register =
-                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.0.0", null);
+                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.1.0", null);
         assertThat(
                         mvc.post()
                                 .uri("/api/v1/auth/register")

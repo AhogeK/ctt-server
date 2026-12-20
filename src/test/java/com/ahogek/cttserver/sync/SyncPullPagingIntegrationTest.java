@@ -125,7 +125,7 @@ class SyncPullPagingIntegrationTest {
     private String registerVerifyAndLogin(String email) throws Exception {
         String registerBody =
                 """
-                {"email": "%s", "displayName": "%s", "password": "%s", "termsVersion": "1.0.0"}
+                {"email": "%s", "displayName": "%s", "password": "%s", "termsVersion": "1.1.0"}
                 """
                         .formatted(email, DISPLAY_NAME, PASSWORD);
         assertThat(
