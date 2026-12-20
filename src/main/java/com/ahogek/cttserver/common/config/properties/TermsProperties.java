@@ -9,7 +9,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * Terms of service version configuration.
  *
- * <p>Tracks the current active terms version for user consent management.
+ * <p>Tracks the current active terms version for user consent management. The server owns the
+ * version identifier; clients mirror the corresponding legal text and must re-accept whenever the
+ * version changes.
  *
  * <p><strong>Configuration Prefix:</strong> {@code ctt.terms}
  *
@@ -20,7 +22,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record TermsProperties(
         @Schema(
                         description = "Current active terms of service version identifier",
-                        example = "1.0.0")
+                        example = "1.1.0")
                 String currentVersion,
         @Schema(
                         description = "Path for the terms acceptance endpoint",
@@ -28,7 +30,7 @@ public record TermsProperties(
                 String termsAcceptPath) {
 
     private static final Logger log = LoggerFactory.getLogger(TermsProperties.class);
-    private static final String DEFAULT_VERSION = "1.0.0";
+    private static final String DEFAULT_VERSION = "1.1.0";
 
     public TermsProperties {
         if (currentVersion == null || currentVersion.isBlank()) {

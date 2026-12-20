@@ -62,7 +62,7 @@ public class ConfigController {
 
     @Schema(description = "Public application configuration")
     public record PublicConfigResponse(
-            @Schema(description = "Current active terms of service version", example = "1.0.0")
+            @Schema(description = "Current active terms of service version", example = "1.1.0")
                     String termsVersion,
             @Schema(
                             description = "hCaptcha site key for frontend widget rendering",

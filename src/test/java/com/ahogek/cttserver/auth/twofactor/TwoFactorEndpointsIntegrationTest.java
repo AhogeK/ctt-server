@@ -417,7 +417,7 @@ class TwoFactorEndpointsIntegrationTest {
                         "INSERT INTO users (id, email, display_name, status, email_verified,"
                                 + " email_verified_at, terms_accepted_at, terms_version)"
                                 + " VALUES (?, ?, ?, 'ACTIVE', TRUE, CURRENT_TIMESTAMP,"
-                                + " CURRENT_TIMESTAMP, '1.0.0')")
+                                + " CURRENT_TIMESTAMP, '1.1.0')")
                 .params(userId, "oauth.only." + userId + "@test.example", "OAuth Only")
                 .update();
         return userId;
@@ -491,7 +491,7 @@ class TwoFactorEndpointsIntegrationTest {
     private UUID register() throws Exception {
         String email = "twofactor." + UUID.randomUUID() + "@test.example";
         UserRegisterRequest request =
-                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.0.0", null);
+                new UserRegisterRequest(email, DISPLAY_NAME, PASSWORD, "1.1.0", null);
         assertThat(
                         mvc.post()
                                 .uri("/api/v1/auth/register")

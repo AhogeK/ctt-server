@@ -154,7 +154,10 @@ springdoc:
 
 ctt:
   terms:
-    current-version: "1.0.0"
+    # Terms 1.1.0 extends "Editor Plugin" to JetBrains and VS Code and narrows
+    # the JetBrains third-party clause to the JetBrains plugin. The version is
+    # server-owned; clients mirror the wording and acceptance is re-checked.
+    current-version: "1.1.0"
     terms-accept-path: "/api/v1/auth/terms/accept"
 
   audit:
