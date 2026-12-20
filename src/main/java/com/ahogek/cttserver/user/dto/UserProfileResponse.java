@@ -50,7 +50,7 @@ public record UserProfileResponse(
                         nullable = true)
                 @JsonInclude(JsonInclude.Include.ALWAYS)
                 Instant lastLoginAt,
-        @Schema(description = "Version of terms the user accepted", example = "1.0.0")
+        @Schema(description = "Version of terms the user accepted", example = "1.1.0")
                 String termsVersion) {
 
     /**

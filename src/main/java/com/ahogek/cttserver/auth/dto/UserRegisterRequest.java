@@ -34,7 +34,7 @@ public record UserRegisterRequest(
                         example = "SecurePass123!")
                 @StrongPassword
                 String password,
-        @Schema(description = "Terms version accepted by user", example = "1.0.0")
+        @Schema(description = "Terms version accepted by user", example = "1.1.0")
                 @NotBlank(message = "Terms version is required")
                 String termsVersion,
         @Schema(

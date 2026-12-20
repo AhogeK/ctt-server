@@ -22,7 +22,7 @@
 | `emailVerified` | boolean                      | 邮箱是否已验证  | `true`                                   |
 | `createdAt`     | Instant (ISO 8601)           | 账号创建时间   | `"2026-01-15T10:30:00Z"`                 |
 | `lastLoginAt`   | Instant (ISO 8601, nullable) | 最后登录时间   | `"2026-07-01T09:15:00Z"`                 |
-| `termsVersion`  | String                       | 已接受的条款版本 | `"1.0.0"`                                |
+| `termsVersion`  | String                       | 已接受的条款版本 | `"1.1.0"`                                |
 
 **响应 JSON 示例**：
 ```json
@@ -36,7 +36,7 @@
     "emailVerified": true,
     "createdAt": "2026-01-15T10:30:00Z",
     "lastLoginAt": "2026-07-01T09:15:00Z",
-    "termsVersion": "1.0.0"
+    "termsVersion": "1.1.0"
   },
   "timestamp": "2026-07-01T10:00:00Z"
 }

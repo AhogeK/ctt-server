@@ -164,7 +164,7 @@ GET /api/v1/users/me
     "hasPassword": true,
     "createdAt": "2026-08-01T10:00:00Z",
     "lastLoginAt": "2026-08-29T04:30:00Z",
-    "termsVersion": "1.0.0"
+    "termsVersion": "1.1.0"
   },
   "timestamp": "2026-08-29T04:30:00Z"
 }

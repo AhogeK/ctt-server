@@ -1035,6 +1035,16 @@ Used for email operations (resend verification, password reset) to prevent email
 
 Users must accept the current terms version before accessing protected endpoints.
 
+### Version and client scope
+
+The server owns the accepted-terms identifier through `ctt.terms.current-version`. Version `1.1.0`
+extends the defined "Editor Plugin" to both supported clients — the JetBrains IDE plugin and the
+VS Code extension — and keeps third-party terms provider-specific: JetBrains' terms apply only to
+the JetBrains plugin, while the VS Code extension is subject to the Microsoft / Visual Studio
+Marketplace terms. Client applications mirror the legal text for the server-published version and
+prompt users whose accepted version is older to re-accept. The 1.0.0 → 1.1.0 transition uses the
+existing `AUTH_019` / `termsExpired` flow, so no data migration is required.
+
 ### Enforcement
 
 A `TermsCheckFilter` runs after authentication and reads the `termsVersion` carried by the
@@ -1070,7 +1080,7 @@ authenticated web-session identity against the configured current version.
 ```yaml
 ctt:
   terms:
-    current-version: "1.0.0"
+    current-version: "1.1.0"
     terms-accept-path: "/api/v1/auth/terms/accept"
 ```
 

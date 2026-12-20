@@ -53,7 +53,7 @@
 | `ctt.security.jwt.refresh-token-ttl-plugin` | 14d | Plugin refresh lifetime |
 | `ctt.security.jwt.refresh-token-ttl-web` | 30d | Web refresh lifetime |
 | `ctt.security.hcaptcha.site-key` / `secret-key` | empty | Empty ⇒ verification skipped (local) |
-| `ctt.terms.current-version` | `1.0.0` | Version gating protected endpoints |
+| `ctt.terms.current-version` | `1.1.0` | Version gating protected endpoints (JetBrains plugin + VS Code extension) |
 
 ## Audit actions
 
